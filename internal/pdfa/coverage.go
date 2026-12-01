@@ -43,6 +43,9 @@ var coverageNotes = map[string]Coverage{
 	"6.2.11.6-2":   {Partial, "glyph names of Differences arrays are checked against the Latin subset of the Adobe Glyph List and uniXXXX/uXXXX names only"},
 	"6.2.11.8-1":   {Partial, "a code refers to .notdef if its glyph name (Differences, base encoding or the built-in encoding of Type 1 and CFF programs) is .notdef or undefined, or if a CIDFont selects CID 0; symbolic TrueType fonts are resolved through the cmap"},
 	"6.4.3-2":      {Partial, "checks that the PKCS#7 object can be parsed and contains a certificate; it is not verified that the certificate belongs to the signer"},
+	"6.4.3-1":      {Partial, "the byte range must start at 0, leave out exactly the hexadecimal Contents string and end at the end of the file or of an earlier revision (a %%EOF marker); veraPDF's exact treatment of later incremental updates was not verified"},
+	"6.6.2.1-4":    {Partial, "XML well-formedness comes from the shared XML parser (which rejects DTD internal subsets); RDF is checked for the subset the Adobe XMP toolkit accepts (node and property elements, arrays, parseType Resource, rdf:value, duplicate properties, mismatched rdf:about), not for every error the toolkit reports"},
+	"6.6.2.3.1-2":  {Partial, "the value types of veraPDF's predefined schemas (XMP 2005, without closed choice checks) and of extension schemas are validated; Date uses an ISO 8601 pattern mimicking the XMP toolkit and XPath values are only checked to be simple values"},
 	"6.2.11.3.1-1": {Partial, "for predefined CMaps the character collection and supplement come from a built-in table of ISO 32000-1, Table 118"},
 }
 
