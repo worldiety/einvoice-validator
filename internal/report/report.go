@@ -31,12 +31,13 @@ func (s Severity) String() string {
 type Source string
 
 const (
-	SourceXML        Source = "xml"        // well-formedness
-	SourceSchema     Source = "schema"     // XML Schema
-	SourceSchematron Source = "schematron" // business rules
-	SourcePDF        Source = "pdf"        // PDF syntax and structure
-	SourcePDFA       Source = "pdfa"       // PDF/A conformance
-	SourceFacturX    Source = "facturx"    // ZUGFeRD / Factur-X container
+	SourceXML         Source = "xml"         // well-formedness
+	SourceSchema      Source = "schema"      // XML Schema
+	SourceSchematron  Source = "schematron"  // business rules
+	SourcePDF         Source = "pdf"         // PDF syntax and structure
+	SourcePDFA        Source = "pdfa"        // PDF/A conformance
+	SourceFacturX     Source = "facturx"     // ZUGFeRD / Factur-X container
+	SourceCalculation Source = "calculation" // recalculated totals
 )
 
 // Finding is one result of a validation layer.
