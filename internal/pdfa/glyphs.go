@@ -239,10 +239,13 @@ func (c *checker) trueTypeGIDForName(tt *trueType, name string) int {
 	}
 	if cm := tt.cmap(1, 0); cm != nil {
 		if mc, ok := macRomanCode(name); ok {
-			return cm.lookup(uint32(mc))
+			if g := cm.lookup(uint32(mc)); g != 0 {
+				return g
+			}
 		}
 	}
-	return 0
+	// like veraPDF, fall back to the glyph names of the post table
+	return tt.postNames[name]
 }
 
 // simpleGlyphName returns the glyph name of a code of a simple font: from

@@ -15,6 +15,75 @@ type trueType struct {
 	loca       []uint32 // glyph offsets, nil if there is no glyf table
 	// cffTable is the CFF table of an OpenType font with CFF outlines.
 	cffTable []byte
+	// postNames maps glyph names of the post table to glyph indices.
+	postNames map[string]int
+}
+
+// macGlyphNames are the 258 standard Macintosh glyph names of the post
+// table.
+var macGlyphNames = func() []string {
+	names := []string{".notdef", ".null", "nonmarkingreturn"}
+	names = append(names, asciiNames...)
+	for _, n := range mac128Names {
+		if n == "space" {
+			n = "nonbreakingspace"
+		}
+		names = append(names, n)
+	}
+	return append(names, "Lslash", "lslash", "Scaron", "scaron", "Zcaron", "zcaron", "brokenbar", "Eth", "eth",
+		"Yacute", "yacute", "Thorn", "thorn", "minus", "multiply", "onesuperior", "twosuperior", "threesuperior",
+		"onehalf", "onequarter", "threequarters", "franc", "Gbreve", "gbreve", "Idotaccent", "Scedilla", "scedilla",
+		"Cacute", "cacute", "Ccaron", "ccaron", "dcroat")
+}()
+
+// parsePost reads the glyph names of a post table (formats 1 and 2).
+func parsePost(post []byte) map[string]int {
+	format, ok := u32(post, 0)
+	if !ok {
+		return nil
+	}
+	names := map[string]int{}
+	switch format {
+	case 0x00010000:
+		for i, n := range macGlyphNames {
+			names[n] = i
+		}
+	case 0x00020000:
+		n, ok := u16(post, 32)
+		if !ok {
+			return nil
+		}
+		var custom []string
+		for p := 34 + 2*n; p < len(post); {
+			l := int(post[p])
+			if p+1+l > len(post) {
+				break
+			}
+			custom = append(custom, string(post[p+1:p+1+l]))
+			p += 1 + l
+		}
+		for g := range n {
+			idx, ok := u16(post, 34+2*g)
+			if !ok {
+				break
+			}
+			var name string
+			switch {
+			case idx < len(macGlyphNames):
+				name = macGlyphNames[idx]
+			case idx-len(macGlyphNames) < len(custom):
+				name = custom[idx-len(macGlyphNames)]
+			default:
+				continue
+			}
+			if _, dup := names[name]; !dup {
+				names[name] = g
+			}
+		}
+	default:
+		return nil
+	}
+	return names
 }
 
 type ttCmap struct {
@@ -121,6 +190,7 @@ func parseTrueType(data []byte) (*trueType, error) {
 			tt.loca = append(tt.loca, min(off, glyfLen))
 		}
 	}
+	tt.postNames = parsePost(tables["post"])
 	if cm := tables["cmap"]; len(cm) >= 4 {
 		n, _ := u16(cm, 2)
 		for i := range n {
