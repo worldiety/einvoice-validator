@@ -1,11 +1,11 @@
 package xslt_test
 
 import (
-	"bufio"
+	"archive/zip"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,20 +18,27 @@ import (
 
 // TestSaxonOracle runs the CEN EN 16931 stylesheets on the corpus of the
 // einvoice-validator reference project and compares every report with the
-// report of Saxon-HE 12.10 recorded there. Set EINVOICE_REF_CORPUS to a
-// checkout of https://github.com/einvoice-validator/einvoice-validator.
+// report of Saxon-HE 12.10 recorded there. By default it uses the subset in
+// testdata/saxon-oracle-cen-cii.zip; with EINVOICE_REF_CORPUS set to a
+// checkout of https://github.com/einvoice-validator/einvoice-validator it
+// runs the complete CII and UBL corpora.
 func TestSaxonOracle(t *testing.T) {
-	ref := os.Getenv("EINVOICE_REF_CORPUS")
-	if ref == "" {
-		t.Skip("EINVOICE_REF_CORPUS not set")
+	type set struct{ name, stylesheet, corpus string }
+	cii := set{"cii", "artefacts/cen-en16931-cii-1.3.17/cii/xslt/EN16931-CII-validation.xslt", "corpus/cen-en16931-cii-1.3.17"}
+	ubl := set{"ubl", "artefacts/cen-en16931-ubl-1.3.17/ubl/xslt/EN16931-UBL-validation.xslt", "corpus/cen-en16931-ubl-1.3.17"}
+	var fsys fs.FS
+	sets := []set{cii, ubl}
+	full := true
+	if ref := os.Getenv("EINVOICE_REF_CORPUS"); ref != "" {
+		fsys = os.DirFS(ref)
+	} else {
+		z, err := zip.OpenReader("testdata/saxon-oracle-cen-cii.zip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer z.Close()
+		fsys, sets, full = z, []set{cii}, false
 	}
-	sets := []struct {
-		name, stylesheet, corpus string
-	}{
-		{"cii", "artefacts/cen-en16931-cii-1.3.17/cii/xslt/EN16931-CII-validation.xslt", "corpus/cen-en16931-cii-1.3.17"},
-		{"ubl", "artefacts/cen-en16931-ubl-1.3.17/ubl/xslt/EN16931-UBL-validation.xslt", "corpus/cen-en16931-ubl-1.3.17"},
-	}
-	fsys := os.DirFS(ref)
 	for _, set := range sets {
 		t.Run(set.name, func(t *testing.T) {
 			ss, err := xslt.Load(fsys, set.stylesheet)
@@ -40,47 +47,47 @@ func TestSaxonOracle(t *testing.T) {
 			}
 			var cases [][2]string
 			for _, tsv := range []string{"cases.tsv", "mutations.tsv"} {
-				f, err := os.Open(filepath.Join(ref, set.corpus, tsv))
+				data, err := fs.ReadFile(fsys, set.corpus+"/"+tsv)
 				if err != nil {
 					t.Fatal(err)
 				}
-				sc := bufio.NewScanner(f)
-				sc.Buffer(nil, 1<<20)
-				first := true
-				for sc.Scan() {
-					if first {
-						first = false
+				for i, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+					if i == 0 {
 						continue
 					}
-					cols := strings.Split(sc.Text(), "\t")
+					cols := strings.Split(line, "\t")
+					if _, err := fs.Stat(fsys, cols[1]); err != nil && !full {
+						continue // not part of the subset
+					}
 					cases = append(cases, [2]string{cols[0], cols[1]})
 				}
-				f.Close()
 			}
 			pass, fail := 0, 0
 			for _, c := range cases {
-				ok := runCase(t, ss, ref, set.corpus, c[0], c[1])
-				if ok {
+				if runCase(t, ss, fsys, set.corpus, c[0], c[1]) {
 					pass++
 				} else {
 					fail++
 				}
 			}
 			t.Logf("%s: %d identical, %d different", set.name, pass, fail)
+			if pass < 200 {
+				t.Errorf("only %d cases ran", pass+fail)
+			}
 		})
 	}
 }
 
-func runCase(t *testing.T, ss *xslt.Stylesheet, ref, corpus, id, input string) bool {
+func runCase(t *testing.T, ss *xslt.Stylesheet, fsys fs.FS, corpus, id, input string) bool {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(ref, input))
+	data, err := fs.ReadFile(fsys, input)
 	if err != nil {
 		t.Errorf("%s: %v", id, err)
 		return false
 	}
-	goldenBase := filepath.Join(ref, corpus, "golden", id)
-	wantSVRL, errSVRL := os.ReadFile(goldenBase + ".svrl.txt")
-	wantErr, _ := os.ReadFile(goldenBase + ".error.txt")
+	goldenBase := corpus + "/golden/" + id
+	wantSVRL, errSVRL := fs.ReadFile(fsys, goldenBase+".svrl.txt")
+	wantErr, _ := fs.ReadFile(fsys, goldenBase+".error.txt")
 	doc, err := dom.Parse(data, dom.ParseOptions{MaxDepth: 100_000})
 	if err != nil {
 		t.Errorf("%s: parse: %v", id, err)
