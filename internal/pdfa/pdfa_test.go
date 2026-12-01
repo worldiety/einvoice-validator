@@ -1,13 +1,19 @@
 package pdfa
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"fmt"
+	"math/big"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/worldiety/einvoice-validator/internal/pdf/pdftest"
 	"github.com/worldiety/einvoice-validator/internal/report"
@@ -218,7 +224,7 @@ func pkcs7(certs, signers int) []byte {
 	dummy := marshal(seq(0, asn1.TagSequence, true, marshal(1)))
 	var certBytes, signerBytes []byte
 	for range certs {
-		certBytes = append(certBytes, dummy...)
+		certBytes = append(certBytes, testCertificate()...)
 	}
 	for range signers {
 		signerBytes = append(signerBytes, dummy...)
@@ -238,9 +244,24 @@ func pkcs7(certs, signers int) []byte {
 	return marshal(seq(0, asn1.TagSequence, true, ci))
 }
 
+// testCertificate returns a self-signed certificate.
+func testCertificate() []byte {
+	key := ed25519.NewKeyFromSeed(make([]byte, ed25519.SeedSize))
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "Test"},
+		NotBefore:    time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC),
+		NotAfter:     time.Date(2036, 1, 1, 0, 0, 0, 0, time.UTC),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+	if err != nil {
+		panic(err)
+	}
+	return der
+}
+
 func TestPKCS7(t *testing.T) {
-	c, s, err := parsePKCS7(pkcs7(2, 1))
-	if err != nil || c != 2 || s != 1 {
-		t.Errorf("%d %d %v", c, s, err)
+	if c, s := parsePKCS7(pkcs7(2, 1)); c != 2 || s != 1 {
+		t.Errorf("%d %d", c, s)
 	}
 }

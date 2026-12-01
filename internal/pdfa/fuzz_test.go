@@ -33,6 +33,15 @@ func FuzzParseXMP(f *testing.F) {
 	})
 }
 
+// FuzzPKCS7 checks that the PKCS#7 reader does not panic.
+func FuzzPKCS7(f *testing.F) {
+	f.Add(pkcs7(1, 1))
+	f.Add(berIndefinite(pkcs7(2, 1)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		parsePKCS7(data)
+	})
+}
+
 // FuzzValidate checks that the PDF/A checks neither panic (a recovered
 // panic is reported as PDFA-INTERNAL) nor exceed the parser limits on
 // arbitrary input.

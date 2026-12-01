@@ -291,7 +291,7 @@ func signed(certs, signers int, delta int) func() []byte {
 	return func() []byte {
 		d := pdftest.NewDoc()
 		contents := hex.EncodeToString(pkcs7(certs, signers))
-		contents += strings.Repeat("0", 512-len(contents))
+		contents += strings.Repeat("0", 4096-len(contents))
 		sig := d.Add("<</Type /Sig /Filter /Adobe.PPKLite /SubFilter /adbe.pkcs7.detached /ByteRange [0 0000000000 0000000000 0000000000] /Contents <" + contents + ">>>")
 		field := d.Add(fmt.Sprintf("<</FT /Sig /T (Signature) /V %d 0 R>>", sig))
 		d.CatalogExtra = fmt.Sprintf("/AcroForm <</Fields [%d 0 R] /SigFlags 3>>", field)
