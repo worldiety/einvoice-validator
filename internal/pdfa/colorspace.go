@@ -34,19 +34,19 @@ var defaultSpaceFor = map[pdf.Name]pdf.Name{
 
 var inlineCSNames = map[pdf.Name]pdf.Name{"G": "DeviceGray", "RGB": "DeviceRGB", "CMYK": "DeviceCMYK", "I": "Indexed"}
 
-// defaultSpace returns the Default colour space for a device family from
-// the resources in effect for the stream: its own resources, or those of
-// the enclosing streams if it has none.
+// defaultSpace returns the Default colour space for a device family like
+// veraPDF's PDResourcesHandler.isDefaultColorSpaceUsed: from the own
+// resources of a nested stream, from the page resources otherwise.
 func (s *contentScan) defaultSpace(family pdf.Name) pdf.Object {
 	key, ok := defaultSpaceFor[family]
 	if !ok {
 		return nil
 	}
-	if s.ownResources {
-		return s.c.dict(s.res.Get("ColorSpace")).Get(key)
+	res := s.pageRes
+	if s.nested {
+		res = s.objRes
 	}
-	obj, _ := s.lookup("ColorSpace", key)
-	return obj
+	return s.c.dict(res.Get("ColorSpace")).Get(key)
 }
 
 // useColorSpace checks a colour space used for painting an image.

@@ -31,6 +31,9 @@ type fontInfo struct {
 
 	embeddingChecked bool
 	checkedCodes     map[uint32]bool
+	// glyphTransparency records which Type 3 glyph procedures contain
+	// transparency.
+	glyphTransparency map[string]bool
 }
 
 func (f *fontInfo) embedded() bool { return f.file != nil }
@@ -385,16 +388,23 @@ func (c *checker) scanType3(f *fontInfo, s *contentScan) {
 	}
 	resObj := f.dict.Get("Resources")
 	procs := c.dict(f.dict.Get("CharProcs"))
+	f.glyphTransparency = map[string]bool{}
 	for _, k := range procs.Keys() {
 		p := procs[k]
-		if r, ok := p.(pdf.Ref); ok {
-			if c.scannedStreams[r] {
-				continue
-			}
+		r, isRef := p.(pdf.Ref)
+		if isRef && c.scannedStreams[r] {
+			f.glyphTransparency[string(k)] = c.streamTransparency[r]
+			continue
+		}
+		if isRef {
 			c.scannedStreams[r] = true
 		}
-		child := s.child(c.dict(resObj), resObj != nil, loc(p, f.loc), 0)
+		child := s.child(c.dict(resObj), loc(p, f.loc), 0)
 		child.scan(c.contentData(p))
+		f.glyphTransparency[string(k)] = child.transparent
+		if isRef {
+			c.streamTransparency[r] = child.transparent
+		}
 	}
 }
 

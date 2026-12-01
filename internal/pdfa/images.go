@@ -15,9 +15,6 @@ func (c *checker) checkImage(obj pdf.Object, l string, s *contentScan) {
 	}
 	if r, ok := obj.(pdf.Ref); ok {
 		if c.checkedImages[r] {
-			if st.Dict.Has("SMask") && s != nil {
-				s.page.transparency = true
-			}
 			return
 		}
 		c.checkedImages[r] = true
@@ -63,9 +60,6 @@ func (c *checker) checkImage(obj pdf.Object, l string, s *contentScan) {
 		}
 	}
 	if sm := d.Get("SMask"); sm != nil {
-		if s != nil {
-			s.page.transparency = true
-		}
 		c.checkImage(sm, loc(sm, l), s)
 	}
 	if m := d.Get("Mask"); m != nil {

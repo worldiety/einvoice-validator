@@ -32,10 +32,28 @@ type gstate struct {
 	opm          int64
 	tr           int64
 	font         *fontInfo
+	// the transparency state of veraPDF's TransparencyGraphicsState: a
+	// soft mask dictionary, a blend mode other than Normal, the constant
+	// alphas, and the tiling patterns selected as fill and stroke colour
+	smask, blend       bool
+	ca, CA             float64
+	fillPat, strokePat pdf.Object
 }
 
 func newGState() *gstate {
-	return &gstate{fill: pdf.Name("DeviceGray"), stroke: pdf.Name("DeviceGray")}
+	return &gstate{fill: pdf.Name("DeviceGray"), stroke: pdf.Name("DeviceGray"), ca: 1, CA: 1}
+}
+
+// paintTransparency mirrors veraPDF's TransparencyBehaviour for a painting
+// operation that fills and/or strokes; patterns tells whether the tiling
+// patterns of the colours count.
+func (s *contentScan) paintTransparency(gs *gstate, fill, stroke, patterns bool) {
+	switch {
+	case gs.smask || gs.blend, fill && gs.ca < 1, stroke && gs.CA < 1:
+		s.transparent = true
+	case patterns && (fill && s.c.patternTransparent(gs.fillPat) || stroke && s.c.patternTransparent(gs.strokePat)):
+		s.transparent = true
+	}
 }
 
 // paint checks the colour spaces used by a painting operation.
@@ -58,15 +76,20 @@ func (s *contentScan) paint(gs *gstate, fill, stroke bool) {
 // contentScan scans one content stream.
 type contentScan struct {
 	c *checker
-	// res is the resource dictionary of the stream; parents are the
-	// resource dictionaries of the enclosing streams, innermost last.
-	res     pdf.Dict
-	parents []pdf.Dict
-	// ownResources reports that the stream has its own Resources entry
-	// (pages may inherit them from the page tree).
-	ownResources bool
-	loc          string
-	depth        int
+	// The resources follow veraPDF's PDResourcesHandler: pageRes are the
+	// resources of the page (its own or inherited from the page tree).
+	// Nested streams (form XObjects, patterns, Type 3 glyphs, appearance
+	// streams) look names up in their own resources objRes (empty if
+	// they have none) and then in the page resources, which counts as
+	// inheritance (6.2.2-2). A page content stream looks names up in the
+	// page resources, which counts as inheritance if the page has no
+	// Resources entry.
+	pageRes       pdf.Dict
+	objRes        pdf.Dict
+	nested        bool
+	pageInherited bool
+	loc           string
+	depth         int
 	// page is the page state shared by all streams of a page.
 	page *pageState
 	// qBase is the q nesting level of the enclosing stream.
@@ -74,6 +97,9 @@ type contentScan struct {
 	// noColor marks streams whose colour operators are ignored: glyph
 	// procedures starting with d1 and uncoloured tiling patterns.
 	noColor bool
+	// transparent reports that a painting operation of the stream uses
+	// transparency as veraPDF's OperatorFactory detects it.
+	transparent bool
 }
 
 // setColor checks a colour space set by a colour operator.
@@ -84,35 +110,38 @@ func (s *contentScan) setColor(cs pdf.Object) {
 }
 
 // pageState collects facts over all content of a page.
-type pageState struct {
-	transparency bool
-}
+type pageState struct{}
 
 const maxFormDepth = 32
 
 // lookup finds a named resource of the given category. inherited reports
-// that the name was found only in an enclosing stream's resources.
+// that veraPDF counts it as inherited (see contentScan).
 func (s *contentScan) lookup(cat pdf.Name, name pdf.Name) (obj pdf.Object, inherited bool) {
-	if d := s.c.dict(s.res.Get(cat)); d != nil {
-		if v, ok := d[name]; ok {
+	find := func(res pdf.Dict) (pdf.Object, bool) {
+		if d := s.c.dict(res.Get(cat)); d != nil {
+			v, ok := d[name]
+			return v, ok
+		}
+		return nil, false
+	}
+	if s.nested {
+		if v, ok := find(s.objRes); ok {
 			return v, false
 		}
-	}
-	for i := len(s.parents) - 1; i >= 0; i-- {
-		if d := s.c.dict(s.parents[i].Get(cat)); d != nil {
-			if v, ok := d[name]; ok {
-				return v, true
-			}
+		if v, ok := find(s.pageRes); ok {
+			return v, true
 		}
+		return nil, false
 	}
-	return nil, false
+	v, ok := find(s.pageRes)
+	return v, ok && s.pageInherited
 }
 
-// resource looks up a named resource and reports 6.2.2-2 if the stream
-// relies on inherited resources.
+// resource looks up a named resource and reports 6.2.2-2 if it is
+// inherited.
 func (s *contentScan) resource(cat pdf.Name, name pdf.Name) pdf.Object {
 	obj, inherited := s.lookup(cat, name)
-	if inherited && !s.ownResources {
+	if inherited {
 		s.c.fail("6.2.2-2", s.loc, "resource %s /%s is not in the resources of the content stream", cat, name)
 	}
 	return obj
@@ -177,10 +206,10 @@ func (s *contentScan) scan(data []byte) {
 				stack = stack[:len(stack)-1]
 			}
 		case "g", "rg", "k":
-			gs.fill = deviceOps[op.Operator]
+			gs.fill, gs.fillPat = deviceOps[op.Operator], nil
 			s.setColor(gs.fill)
 		case "G", "RG", "K":
-			gs.stroke = deviceOps[op.Operator]
+			gs.stroke, gs.strokePat = deviceOps[op.Operator], nil
 			s.setColor(gs.stroke)
 		case "cs", "CS":
 			if len(args) < 1 {
@@ -194,9 +223,9 @@ func (s *contentScan) scan(data []byte) {
 				csObj = s.resource("ColorSpace", n)
 			}
 			if op.Operator == "cs" {
-				gs.fill = csObj
+				gs.fill, gs.fillPat = csObj, nil
 			} else {
-				gs.stroke = csObj
+				gs.stroke, gs.strokePat = csObj, nil
 			}
 			s.setColor(csObj)
 		case "sc", "SC", "scn", "SCN":
@@ -209,7 +238,13 @@ func (s *contentScan) scan(data []byte) {
 			}
 			if s.c.csFamily(cur) == "Pattern" && len(args) > 0 {
 				if n, ok := args[len(args)-1].(pdf.Name); ok {
-					s.usePattern(s.resource("Pattern", n), gs)
+					p := s.resource("Pattern", n)
+					s.usePattern(p, gs)
+					if op.Operator == "scn" {
+						gs.fillPat = p
+					} else {
+						gs.strokePat = p
+					}
 				}
 			}
 		case "d1":
@@ -217,10 +252,13 @@ func (s *contentScan) scan(data []byte) {
 			s.noColor = true
 		case "f", "F", "f*":
 			s.paint(gs, true, false)
+			s.paintTransparency(gs, true, false, true)
 		case "S", "s":
 			s.paint(gs, false, true)
+			s.paintTransparency(gs, false, true, true)
 		case "B", "B*", "b", "b*":
 			s.paint(gs, true, true)
+			s.paintTransparency(gs, true, true, true)
 		case "gs":
 			if len(args) < 1 {
 				continue
@@ -236,6 +274,7 @@ func (s *contentScan) scan(data []byte) {
 				if n, ok := args[0].(pdf.Name); ok {
 					s.useShading(s.resource("Shading", n), gs)
 				}
+				s.paintTransparency(gs, true, false, false)
 			}
 		case "Do":
 			if len(args) > 0 {
@@ -246,6 +285,7 @@ func (s *contentScan) scan(data []byte) {
 		case "BI":
 			if op.Inline != nil {
 				s.useInlineImage(op.Inline, gs)
+				s.paintTransparency(gs, true, false, false)
 			}
 		case "Tf":
 			if len(args) > 0 {
@@ -279,7 +319,13 @@ func (s *contentScan) scan(data []byte) {
 				}
 			}
 		case "BDC", "DP":
-			// marked content properties need no checks
+			// veraPDF resolves named properties (GFOpMarkedContent), which
+			// counts for 6.2.2-2
+			if len(args) > 0 {
+				if n, ok := args[len(args)-1].(pdf.Name); ok {
+					s.resource("Properties", n)
+				}
+			}
 		default:
 			if !knownOperators[op.Operator] {
 				s.c.fail("6.2.2-1", s.loc, "operator %q", op.Operator)
@@ -303,7 +349,20 @@ func (s *contentScan) showText(gs *gstate, str pdf.Object) {
 	// text rendering modes: 0 fill, 1 stroke, 2 both, 3 neither, 4-7 the
 	// same with clipping
 	mode := gs.tr
-	s.paint(gs, mode == 0 || mode == 2 || mode == 4 || mode == 6, mode == 1 || mode == 2 || mode == 5 || mode == 6)
+	fill, stroke := mode == 0 || mode == 2 || mode == 4 || mode == 6, mode == 1 || mode == 2 || mode == 5 || mode == 6
+	s.paint(gs, fill, stroke)
+	if fill || stroke {
+		s.paintTransparency(gs, fill, stroke, true)
+		if f := gs.font; f != nil && f.subtype == "Type3" && !s.transparent {
+			// glyph procedures of the shown codes (TransparencyBehaviour.fontCheck)
+			for _, code := range st.Value {
+				if f.glyphTransparency[s.c.type3GlyphName(f, code)] {
+					s.transparent = true
+					break
+				}
+			}
+		}
+	}
 	if gs.font == nil {
 		return
 	}
@@ -311,13 +370,10 @@ func (s *contentScan) showText(gs *gstate, str pdf.Object) {
 }
 
 // child creates a scan for a nested content stream (form XObject,
-// pattern, appearance stream or glyph procedure).
-func (s *contentScan) child(res pdf.Dict, own bool, l string, qBase int) *contentScan {
-	parents := append(append([]pdf.Dict{}, s.parents...), s.res)
-	if !own {
-		res = nil
-	}
-	return &contentScan{c: s.c, res: res, parents: parents, ownResources: own, loc: l, depth: s.depth + 1, page: s.page, qBase: qBase, noColor: s.noColor}
+// pattern, appearance stream or glyph procedure) with its own resources
+// res, which may be nil.
+func (s *contentScan) child(res pdf.Dict, l string, qBase int) *contentScan {
+	return &contentScan{c: s.c, pageRes: s.pageRes, objRes: res, nested: true, loc: l, depth: s.depth + 1, page: s.page, qBase: qBase, noColor: s.noColor}
 }
 
 func (s *contentScan) useXObject(obj pdf.Object, gs *gstate, qLevel int) {
@@ -326,6 +382,7 @@ func (s *contentScan) useXObject(obj pdf.Object, gs *gstate, qLevel int) {
 		return
 	}
 	l := loc(obj, s.loc)
+	s.paintTransparency(gs, true, false, false)
 	switch s.c.name(st.Dict.Get("Subtype")) {
 	case "Image":
 		if mask, _ := pdf.AsBool(s.c.resolve(st.Dict.Get("ImageMask"))); mask {
@@ -333,14 +390,27 @@ func (s *contentScan) useXObject(obj pdf.Object, gs *gstate, qLevel int) {
 			s.paint(gs, true, false)
 		}
 		s.c.checkImage(obj, l, s)
+		// GFPDXImage.containsTransparency
+		if s.c.stream(st.Dict.Get("SMask")) != nil {
+			s.transparent = true
+		}
+		if v, _ := pdf.AsNumber(s.c.resolve(st.Dict.Get("SMaskInData"))); v > 0 {
+			s.transparent = true
+		}
 	case "Form":
-		s.useForm(obj, st, l, qLevel+s.qBase)
+		if s.useForm(obj, st, l, qLevel+s.qBase) {
+			s.transparent = true
+		}
 	case "PS":
 		s.c.fail("6.2.9-3", l, "")
 	}
 }
 
-func (s *contentScan) useForm(obj pdf.Object, st *pdf.Stream, l string, qBase int) {
+// useForm checks and scans a form XObject. It reports whether the form
+// contains transparency like GFPDXForm.containsTransparency: a
+// transparency group or transparency in its content, which veraPDF
+// evaluates with a fresh transparency state.
+func (s *contentScan) useForm(obj pdf.Object, st *pdf.Stream, l string, qBase int) bool {
 	d := st.Dict
 	if d.Has("OPI") || s.c.name(d.Get("Subtype2")) == "PS" || d.Has("PS") {
 		s.c.fail("6.2.9-1", l, "")
@@ -348,26 +418,31 @@ func (s *contentScan) useForm(obj pdf.Object, st *pdf.Stream, l string, qBase in
 	if d.Has("Ref") {
 		s.c.fail("6.2.9-2", l, "")
 	}
+	group := false
 	if g := s.c.dict(d.Get("Group")); g != nil && s.c.name(g.Get("S")) == "Transparency" {
-		s.page.transparency = true
+		group = true
 		if cs := g.Get("CS"); cs != nil {
 			s.c.checkColorSpace(cs, s, l, 0)
 		}
 	}
 	if s.depth >= maxFormDepth {
-		return
+		return group
 	}
 	r, isRef := obj.(pdf.Ref)
 	if isRef {
 		if s.c.scannedStreams[r] {
-			return
+			return group || s.c.streamTransparency[r]
 		}
 		s.c.scannedStreams[r] = true
 	}
 	resObj := d.Get("Resources")
 	res := s.c.dict(resObj)
-	child := s.child(res, resObj != nil, l, qBase)
+	child := s.child(res, l, qBase)
 	child.scan(s.c.contentData(obj))
+	if isRef {
+		s.c.streamTransparency[r] = child.transparent
+	}
+	return group || child.transparent
 }
 
 func (s *contentScan) usePattern(obj pdf.Object, gs *gstate) {
@@ -389,11 +464,14 @@ func (s *contentScan) usePattern(obj pdf.Object, gs *gstate) {
 			return
 		}
 		resObj := d.Get("Resources")
-		child := s.child(s.c.dict(resObj), resObj != nil, l, 0)
+		child := s.child(s.c.dict(resObj), l, 0)
 		if paintType, _ := pdf.AsInt(s.c.resolve(d.Get("PaintType"))); paintType == 2 {
 			child.noColor = true
 		}
 		child.scan(s.c.contentData(obj))
+		if r, ok := obj.(pdf.Ref); ok {
+			s.c.streamTransparency[r] = child.transparent
+		}
 	case 2:
 		s.useShading(d.Get("Shading"), gs)
 		if g := d.Get("ExtGState"); g != nil {
@@ -477,8 +555,18 @@ func (s *contentScan) useExtGState(obj pdf.Object, gs *gstate) {
 			}
 		}
 	}
-	if isTransparentGS(s.c, d) {
-		s.page.transparency = true
+	// TransparencyGraphicsState.copyPropertiesFormExtGState
+	if sm := d.Get("SMask"); sm != nil {
+		gs.smask = s.c.dict(sm) != nil
+	}
+	if bm := d.Get("BM"); bm != nil {
+		gs.blend = blendIsTransparent(s.c.resolve(bm))
+	}
+	if v, ok := pdf.AsNumber(s.c.resolve(d.Get("ca"))); ok {
+		gs.ca = v
+	}
+	if v, ok := pdf.AsNumber(s.c.resolve(d.Get("CA"))); ok {
+		gs.CA = v
 	}
 	if sm := s.c.dict(d.Get("SMask")); sm != nil {
 		if g := sm.Get("G"); g != nil {
@@ -502,28 +590,23 @@ func (s *contentScan) useExtGState(obj pdf.Object, gs *gstate) {
 	}
 }
 
-func isTransparentGS(c *checker, d pdf.Dict) bool {
-	if sm := d.Get("SMask"); sm != nil && c.name(sm) != "None" {
-		if _, isName := c.resolve(sm).(pdf.Name); !isName {
-			return true
-		}
-	}
-	for _, k := range []pdf.Name{"CA", "ca"} {
-		if v, ok := pdf.AsNumber(c.resolve(d.Get(k))); ok && v < 1 {
-			return true
-		}
-	}
-	switch bm := c.resolve(d.Get("BM")).(type) {
+// blendIsTransparent mirrors the blend mode part of
+// TransparencyBehaviour.baseCheck: any blend mode but Normal, including
+// Compatible, an array of other than one element, and other values.
+func blendIsTransparent(bm pdf.Object) bool {
+	switch v := bm.(type) {
 	case pdf.Name:
-		return bm != "Normal" && bm != "Compatible"
+		return v != "Normal"
 	case pdf.Array:
-		for _, e := range bm {
-			if n := c.name(e); n != "Normal" && n != "Compatible" {
-				return true
-			}
+		if len(v) != 1 {
+			return true
 		}
+		n, ok := v[0].(pdf.Name)
+		return ok && n != "Normal"
+	case nil, pdf.Null:
+		return false
 	}
-	return false
+	return true
 }
 
 // checkHalftone checks a halftone dictionary or stream (6.2.5-4 to -6).
@@ -620,11 +703,8 @@ func (c *checker) checkPage(p *pdf.Page) {
 	}
 	ps := &pageState{}
 	// resources inherited from the page tree are not explicitly associated
-	// with the content stream (6.2.2-2, as tested by the veraPDF corpus)
-	s := &contentScan{c: c, res: p.Resources, ownResources: !p.InheritedResources, loc: l, page: ps}
-	if p.InheritedResources {
-		s.res, s.parents = nil, []pdf.Dict{p.Resources}
-	}
+	// with the content stream (6.2.2-2)
+	s := &contentScan{c: c, pageRes: p.Resources, pageInherited: p.InheritedResources, loc: l, page: ps}
 	group := c.dict(p.Dict.Get("Group"))
 	if group != nil {
 		if cs := group.Get("CS"); cs != nil {
@@ -633,9 +713,45 @@ func (c *checker) checkPage(p *pdf.Page) {
 	}
 	s.scan(c.contentData(p.Dict.Get("Contents")))
 	c.checkAnnotations(p, s)
-	if ps.transparency && !c.hasOutputIntent && (group == nil || !group.Has("CS")) {
+	// GFPDPage: gOutputCS != null || containsGroupCS || !containsTransparency
+	if s.transparent && !c.hasOutputIntent && !c.groupHasColorSpace(group) {
 		c.fail("6.2.10-2", l, "")
 	}
+}
+
+// groupHasColorSpace mirrors GFPDPage.getcontainsGroupCS: the CS entry of
+// the group must be a colour space ColorSpaceFactory can build without
+// resources.
+func (c *checker) groupHasColorSpace(group pdf.Dict) bool {
+	if group == nil {
+		return false
+	}
+	var known func(o pdf.Object, depth int) bool
+	known = func(o pdf.Object, depth int) bool {
+		switch v := c.resolve(o).(type) {
+		case pdf.Name:
+			switch v {
+			case "DeviceGray", "DeviceRGB", "DeviceCMYK", "Pattern":
+				return true
+			}
+		case pdf.Array:
+			switch {
+			case len(v) == 1 && depth < 8:
+				return known(v[0], depth+1)
+			case len(v) > 1:
+				switch c.name(v[0]) {
+				case "CalGray", "CalRGB", "Lab", "ICCBased", "Separation", "DeviceN", "Indexed", "Pattern", "CalCMYK":
+					return true
+				}
+			}
+		case pdf.Dict, *pdf.Stream:
+			d := c.dict(v)
+			pt, _ := pdf.AsInt(c.resolve(d.Get("PatternType")))
+			return pt == 1 || pt == 2
+		}
+		return false
+	}
+	return known(group.Get("CS"), 0)
 }
 
 func abs(f float64) float64 {

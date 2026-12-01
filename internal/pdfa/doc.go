@@ -19,10 +19,14 @@
 // follow veraPDF's behaviour as documented in its corpus and sources,
 // notably: colour spaces are checked when a colour operator sets them and
 // when a painting operator uses them (including the initial DeviceGray,
-// and for text according to the rendering mode), resources inherited
-// from the page tree count as not explicitly associated (6.2.2-2), and
-// overprinting is checked at painting time with the fill flag taken from
-// the op entry only (6.2.4.2-2).
+// and for text according to the rendering mode), resources are looked up
+// like veraPDF's PDResourcesHandler, so that page resources inherited from
+// the page tree, and page resources used by a form XObject, pattern, Type
+// 3 glyph or appearance stream, count as not explicitly associated
+// (6.2.2-2), transparency is detected when painting like veraPDF's
+// TransparencyBehaviour (6.2.10-2), and overprinting is checked at
+// painting time with the fill flag taken from the op entry only
+// (6.2.4.2-2).
 //
 // XMP packets are parsed like veraPDF's fork of the Adobe XMP toolkit
 // (6.6.2.1-4): XML as the JDK's Xerces reads it (namespace aware, DOCTYPE

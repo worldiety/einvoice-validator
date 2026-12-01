@@ -30,9 +30,11 @@ var crossClause = map[string]struct {
 	rules  []string
 	reason string
 }{
-	"6-2-10-t01":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
-	"6-2-10-t03":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
-	"6-2-10-t04":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-10-t01": {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-10-t03": {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-10-t04": {[]string{"6.2.4.3-2", "6.2.4.3-3", "6.2.4.3-4"}, "a device blending colour space of a transparency group is a use of a device colour space; " +
+		"in instance i the transparent ExtGState is set in a glyph procedure that is never shown and paints nothing, " +
+		"which veraPDF's TransparencyBehaviour does not count as transparency, so the file fails on the DeviceGray text (6.2.4.3-4) only"},
 	"6-2-10-t05":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
 	"6-2-10-t06":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
 	"6-2-10-t07":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},

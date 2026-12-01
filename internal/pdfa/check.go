@@ -101,26 +101,30 @@ type checker struct {
 	checkedPattern map[pdf.Ref]bool
 	separations    map[string]separation
 	afKeys         map[pdf.Ref]bool
+	// streamTransparency records whether nested content streams (forms,
+	// tiling patterns, glyph procedures) contain transparency.
+	streamTransparency map[pdf.Ref]bool
 }
 
 func newChecker(doc *pdf.Document, opts Options) *checker {
 	c := &checker{
-		doc:            doc,
-		opts:           opts,
-		count:          map[string]int{},
-		allowed:        map[string]bool{},
-		reported:       map[string]bool{},
-		icc:            map[pdf.Ref]iccResult{},
-		opBudget:       maxContentOperators,
-		glyphBudget:    maxGlyphChecks,
-		scannedStreams: map[pdf.Ref]bool{},
-		checkedFonts:   map[any]*fontInfo{},
-		checkedImages:  map[pdf.Ref]bool{},
-		checkedGS:      map[pdf.Ref]bool{},
-		checkedCS:      map[pdf.Ref]bool{},
-		checkedShading: map[pdf.Ref]bool{},
-		checkedPattern: map[pdf.Ref]bool{},
-		separations:    map[string]separation{},
+		doc:                doc,
+		opts:               opts,
+		count:              map[string]int{},
+		allowed:            map[string]bool{},
+		reported:           map[string]bool{},
+		icc:                map[pdf.Ref]iccResult{},
+		opBudget:           maxContentOperators,
+		glyphBudget:        maxGlyphChecks,
+		scannedStreams:     map[pdf.Ref]bool{},
+		checkedFonts:       map[any]*fontInfo{},
+		checkedImages:      map[pdf.Ref]bool{},
+		checkedGS:          map[pdf.Ref]bool{},
+		checkedCS:          map[pdf.Ref]bool{},
+		checkedShading:     map[pdf.Ref]bool{},
+		checkedPattern:     map[pdf.Ref]bool{},
+		separations:        map[string]separation{},
+		streamTransparency: map[pdf.Ref]bool{},
 	}
 	for _, g := range checkGroups {
 		for _, r := range g.rules {

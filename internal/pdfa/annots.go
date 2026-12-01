@@ -103,15 +103,18 @@ func (c *checker) checkAnnotations(p *pdf.Page, s *contentScan) {
 				c.checkAction(aa[k], l)
 			}
 		}
-		// appearance streams
+		// appearance streams; their transparency counts for the page
+		// (GFPDAnnot.isContainsTransparency)
 		for _, k := range ap.Keys() {
 			switch av := c.resolve(ap[k]).(type) {
 			case *pdf.Stream:
-				s.useForm(ap[k], av, loc(ap[k], l), 0)
+				if s.useForm(ap[k], av, loc(ap[k], l), 0) {
+					s.transparent = true
+				}
 			case pdf.Dict:
 				for _, sk := range av.Keys() {
-					if st := c.stream(av[sk]); st != nil {
-						s.useForm(av[sk], st, loc(av[sk], l), 0)
+					if st := c.stream(av[sk]); st != nil && s.useForm(av[sk], st, loc(av[sk], l), 0) {
+						s.transparent = true
 					}
 				}
 			}
