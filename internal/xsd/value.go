@@ -31,14 +31,6 @@ const (
 	pList // a list value; not a primitive type
 )
 
-var primitiveNames = [...]string{
-	pAnySimple: "anySimpleType", pString: "string", pBoolean: "boolean", pDecimal: "decimal",
-	pFloat: "float", pDouble: "double", pDuration: "duration", pDateTime: "dateTime", pTime: "time",
-	pDate: "date", pGYearMonth: "gYearMonth", pGYear: "gYear", pGMonthDay: "gMonthDay", pGDay: "gDay",
-	pGMonth: "gMonth", pHexBinary: "hexBinary", pBase64Binary: "base64Binary", pAnyURI: "anyURI",
-	pQName: "QName", pNOTATION: "NOTATION",
-}
-
 func (p primitive) dtKind() dtKind {
 	switch p {
 	case pTime:
@@ -59,21 +51,11 @@ func (p primitive) dtKind() dtKind {
 	return kDateTime
 }
 
-// ordered reports whether values of the primitive have an order relation
-// that the bound facets use.
-func (p primitive) ordered() bool {
-	switch p {
-	case pDecimal, pFloat, pDouble, pDuration, pDateTime, pTime, pDate, pGYearMonth, pGYear, pGMonthDay, pGDay, pGMonth:
-		return true
-	}
-	return false
-}
-
 // value is a value of a simple type: an atomic value of a primitive type,
 // or a list of atomic values.
 type value struct {
 	prim  primitive
-	str   string // string, anyURI, anySimpleType: the normalized value; hex/base64: canonical upper/lower-case insensitive form
+	str   string // the normalized value of string-like types; the canonical form of hexBinary and base64Binary
 	dec   decimal
 	flt   floatValue
 	b     bool

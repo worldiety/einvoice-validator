@@ -418,17 +418,27 @@ type matcher struct {
 }
 
 func (cm *contentModel) newMatcher() *matcher {
-	m := &matcher{cm: cm}
+	m := &matcher{}
+	m.reset(cm)
+	return m
+}
+
+// reset prepares m for a new run of cm, reusing its buffers.
+func (m *matcher) reset(cm *contentModel) {
+	m.cm = cm
+	m.cur, m.next = m.cur[:0], m.next[:0]
+	clear(m.set)
+	m.nall = 0
 	if cm.all {
-		m.seen = make([]bool, len(cm.positions))
-		return m
+		m.seen = slices.Grow(m.seen[:0], len(cm.positions))[:len(cm.positions)]
+		clear(m.seen)
+		return
 	}
 	var ctr []int32
 	if len(cm.counters) > 0 {
 		ctr = make([]int32, len(cm.counters))
 	}
 	m.cur = append(m.cur, cmConfig{pos: -1, ctr: ctr})
-	return m
 }
 
 func (m *matcher) edgesFrom(pos int32) []cmEdge {

@@ -35,9 +35,8 @@ type simpleType struct {
 	idKind idKind // ID, IDREF or IDREFS semantics inherited from built-ins
 
 	// loading
-	decl   *schemaElem
-	state  resolveState
-	srcRef string
+	decl  *schemaElem
+	state resolveState
 }
 
 type idKind uint8
@@ -80,8 +79,6 @@ type valueError struct {
 	rule string
 	msg  string
 }
-
-func (t *simpleType) isBuiltin() bool { return t.name.ns == xsdNS && t.builtin == t }
 
 // displayName returns the name libxml2 style messages use for the type.
 func (t *simpleType) displayName() string {

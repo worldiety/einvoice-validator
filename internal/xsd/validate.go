@@ -15,6 +15,7 @@ type validator struct {
 	findings []report.Finding
 	ids      map[string]bool
 	idrefs   []idref
+	free     []*matcher // matchers for reuse
 }
 
 type idref struct {
@@ -330,7 +331,15 @@ func (v *validator) children(n *dom.Node, t *complexType) {
 	}
 	var m *matcher
 	if cm != nil {
-		m = cm.newMatcher()
+		// matchers are reused by depth: the children of an element are
+		// matched before a sibling of the element starts
+		if n := len(v.free); n > 0 {
+			m, v.free = v.free[n-1], v.free[:n-1]
+		} else {
+			m = new(matcher)
+		}
+		m.reset(cm)
+		defer func() { v.free = append(v.free, m) }()
 	}
 	failed := false
 	textReported := false
