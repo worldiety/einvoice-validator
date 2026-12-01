@@ -33,7 +33,13 @@ type cffFont struct {
 	cids   []int
 
 	widthCache map[int]float64
+	// steps bounds the charstring bytes read for the widths of all
+	// glyphs, as subroutine calls can blow up the work exponentially.
+	steps int
 }
+
+// cffWidthSteps is the budget of cffFont.steps.
+const cffWidthSteps = 1 << 25
 
 type cffPrivate struct {
 	defaultWidthX, nominalWidthX float64
@@ -311,7 +317,7 @@ func parseCFF(d []byte) (*cffFont, error) {
 		return nil, err
 	}
 	top := cffDict(tops[0])
-	f := &cffFont{data: d, gsubrs: gsubrs, strings: strs, charStringType: int(first(top[1206], 2)), widthCache: map[int]float64{}}
+	f := &cffFont{data: d, gsubrs: gsubrs, strings: strs, charStringType: int(first(top[1206], 2)), widthCache: map[int]float64{}, steps: cffWidthSteps}
 	topFM, hasTopFM := fontMatrix(top[1207])
 	csOff := int(first(top[17], 0))
 	if csOff <= 0 {
@@ -368,7 +374,7 @@ func (f *cffFont) private(ops []float64) cffPrivate {
 		return pr
 	}
 	size, off := int(ops[0]), int(ops[1])
-	if off < 0 || size < 0 || off+size > len(f.data) {
+	if off < 0 || size < 0 || off > len(f.data) || size > len(f.data)-off {
 		return pr
 	}
 	pd := cffDict(f.data[off : off+size])
@@ -419,7 +425,7 @@ func (f *cffFont) readCharset(off int) error {
 	case 2:
 		return predefined(vpCFFExpertSubset[:])
 	}
-	if off >= len(f.data) {
+	if off < 0 || off >= len(f.data) {
 		return errCFF
 	}
 	d := f.data
@@ -541,7 +547,7 @@ func (f *cffFont) readEncoding(off int) {
 	}
 	f.encodingKind = 2
 	d := f.data
-	if off >= len(d) {
+	if off < 0 || off >= len(d) {
 		return
 	}
 	format := d[off]
@@ -632,7 +638,8 @@ func (f *cffFont) widthByCode(code int) float64 {
 
 // width mirrors CharStringsWidths.getWidth: the width from the start of
 // the charstring, or defaultWidthX, scaled by a font matrix other than
-// the default; -1 if the charstring cannot be read.
+// the default; -1 if the charstring cannot be read, NaN if the step
+// budget of the font is used up.
 func (f *cffFont) width(gid int) float64 {
 	if w, ok := f.widthCache[gid]; ok {
 		return w
@@ -663,7 +670,10 @@ func (f *cffFont) computeWidth(gid int) float64 {
 		if pr.hasSubrs {
 			lbias = subrBias(len(pr.subrs))
 		}
-		w, found, ok = type2CharStringWidth(f.charStrings[gid], pr.subrs, lbias, f.gsubrs, subrBias(len(f.gsubrs)))
+		w, found, ok = type2CharStringWidth(f.charStrings[gid], pr.subrs, lbias, f.gsubrs, subrBias(len(f.gsubrs)), &f.steps)
+		if f.steps <= 0 {
+			return math.NaN()
+		}
 	}
 	if !ok {
 		return -1
@@ -693,6 +703,9 @@ func subrBias(n int) int {
 type charStringReader struct {
 	streams [][]byte
 	steps   int
+	// budget, if set, is the step budget of the font; it is 0 after a
+	// charstring ran out of steps
+	budget *int
 }
 
 func (r *charStringReader) next() (byte, bool) {
@@ -704,6 +717,13 @@ func (r *charStringReader) next() (byte, bool) {
 		}
 		r.streams[len(r.streams)-1] = top[1:]
 		r.steps++
+		if r.budget != nil {
+			*r.budget--
+			if *r.budget <= 0 || r.steps >= 1<<20 {
+				*r.budget = 0
+				return 0, false
+			}
+		}
 		return top[0], r.steps < 1<<20
 	}
 	return 0, false
@@ -745,8 +765,8 @@ func (r *charStringReader) int32() (int32, bool) {
 // operator if the stack has one value too many; subroutines are followed,
 // and any other operator ends the scan without a width. ok is false where
 // veraPDF fails with an index error.
-func type2CharStringWidth(cs []byte, lsubrs [][]byte, lbias int, gsubrs [][]byte, gbias int) (w float64, found, ok bool) {
-	r := &charStringReader{streams: [][]byte{cs}}
+func type2CharStringWidth(cs []byte, lsubrs [][]byte, lbias int, gsubrs [][]byte, gbias int, budget *int) (w float64, found, ok bool) {
+	r := &charStringReader{streams: [][]byte{cs}, budget: budget}
 	var stack []float64
 	for {
 		b, more := r.next()

@@ -172,7 +172,7 @@ func (c *checker) glyphFacts(f, target *fontInfo, code uint32) glyphFacts {
 			w = c.missingWidth(f)
 		}
 		dw, _ := c.simpleDictWidth(f, code)
-		g.progWidth, g.dictWidth, g.widthKnown = w, dw, true
+		g.progWidth, g.dictWidth, g.widthKnown = w, dw, !math.IsNaN(w)
 	case "Type0":
 		cid, mapped := f.cmap.cid(code)
 		if !target.progOK {
@@ -189,7 +189,7 @@ func (c *checker) glyphFacts(f, target *fontInfo, code uint32) glyphFacts {
 		if w == -1 {
 			w = c.defaultCIDWidth(target)
 		}
-		g.progWidth, g.dictWidth, g.widthKnown = w, c.cidWidth(target, cid), true
+		g.progWidth, g.dictWidth, g.widthKnown = w, c.cidWidth(target, cid), !math.IsNaN(w)
 	}
 	return g
 }
