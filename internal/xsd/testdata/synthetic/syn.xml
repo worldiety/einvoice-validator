@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic document for syn.xsd, written for the tests of this package. -->
+<root xmlns="urn:syn" xmlns:o="urn:syn:other" xmlns:f="urn:example:free"
+      xmlns:xs="http://www.w3.org/2001/XMLSchema"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="urn:syn syn.xsd"
+      version="1.00" lang="en-GB" o:attr="5" f:anything="free">
+  <values>
+    <string>  any text  </string>
+    <normalizedString>no	tabs</normalizedString>
+    <token>  collapsed   token </token>
+    <language>de-CH-1996</language>
+    <NMTOKEN>-.a1</NMTOKEN>
+    <NMTOKENS> a b  c </NMTOKENS>
+    <Name>_a:b</Name>
+    <NCName>a-b.c</NCName>
+    <QName>o:thing</QName>
+    <QName>unprefixed</QName>
+    <boolean>1</boolean>
+    <boolean> false </boolean>
+    <decimal>-001.2300</decimal>
+    <decimal>.5</decimal>
+    <decimal>+7.</decimal>
+    <integer>+0012</integer>
+    <nonPositiveInteger>-0</nonPositiveInteger>
+    <negativeInteger>-1</negativeInteger>
+    <long>-9223372036854775808</long>
+    <int>2147483647</int>
+    <short>-32768</short>
+    <byte>127</byte>
+    <nonNegativeInteger>0</nonNegativeInteger>
+    <unsignedLong>18446744073709551615</unsignedLong>
+    <unsignedInt>4294967295</unsignedInt>
+    <unsignedShort>65535</unsignedShort>
+    <unsignedByte>255</unsignedByte>
+    <positiveInteger>1</positiveInteger>
+    <float>-1.5E3</float>
+    <float>INF</float>
+    <float>NaN</float>
+    <double>1e-300</double>
+    <double>-INF</double>
+    <duration>P1Y2M3DT4H5M6.7S</duration>
+    <duration>-PT0.5S</duration>
+    <duration>P0D</duration>
+    <dateTime>2024-02-29T23:59:59.999+14:00</dateTime>
+    <dateTime>2024-12-31T24:00:00Z</dateTime>
+    <dateTime>-0044-03-15T12:00:00</dateTime>
+    <time>00:00:00</time>
+    <time>13:20:00.5-05:00</time>
+    <date>2000-02-29</date>
+    <date>12024-01-01Z</date>
+    <gYearMonth>2024-02</gYearMonth>
+    <gYear>2024+01:00</gYear>
+    <gMonthDay>--02-29</gMonthDay>
+    <gDay>---31</gDay>
+    <gMonth>--12</gMonth>
+    <hexBinary>0aFF</hexBinary>
+    <hexBinary></hexBinary>
+    <base64Binary>QUJD RA==</base64Binary>
+    <base64Binary/>
+    <anyURI>http://example.com/a%20b?q=1#frag</anyURI>
+    <anyURI>../relative path/ü</anyURI>
+    <anyURI>urn:isbn:0451450523</anyURI>
+    <anyURI>http://[::1]:8080/</anyURI>
+    <anyURI></anyURI>
+    <anySimpleType> anything &amp; more </anySimpleType>
+    <untyped any="attribute"><child/>text</untyped>
+  </values>
+  <facets>
+    <code>A</code>
+    <code> C   C </code>
+    <pattern>AB12</pattern>
+    <pattern>XXX</pattern>
+    <pattern2>DE12</pattern2>
+    <length3>abc</length3>
+    <minMax>ab</minMax>
+    <amount>123.45</amount>
+    <amount>-999.9900</amount>
+    <amount>0.01</amount>
+    <percent>1</percent>
+    <percent>99</percent>
+    <rate>10.5</rate>
+    <rate>0.0001</rate>
+    <century>2000-01-01</century>
+    <century>2099-12-31</century>
+    <newYear>2024-01-01T01:00:00+01:00</newYear>
+    <short>P27D</short>
+    <short>PT1H</short>
+    <ratio>-1.5</ratio>
+    <ratio>10</ratio>
+    <twoOctets>CAFE</twoOctets>
+    <smallBlob>AAECAw==</smallBlob>
+    <numbers>1 2 3 4 5</numbers>
+    <numbers/>
+    <fewNumbers> 1  2 3 </fewNumbers>
+    <codes>A B A</codes>
+    <intOrNone>42</intOrNone>
+    <intOrNone> none </intOrNone>
+    <smallUnion>2</smallUnion>
+    <smallUnion>none</smallUnion>
+    <collapsed>  a   b </collapsed>
+    <names xmlns:x="urn:syn:other">x:thing</names>
+    <flag>true</flag>
+    <priced currency="A" exact="true">999.00</priced>
+  </facets>
+  <models>
+    <counted><a>1</a><a>2</a><b/></counted>
+    <nested><x/><y/><y/><x/><x/><y/></nested>
+    <pairs><key>k1</key><value>v1</value><key>k2</key><key>k3</key></pairs>
+    <either><first/><second/></either>
+    <unordered><r/><p/></unordered>
+    <optionalAll/>
+    <text>Some <b>bold</b> text<!-- comment --> and <b>more</b>.</text>
+    <empty at="1"><!-- only a comment --></empty>
+    <many><m/><m/><m/><m/></many>
+    <fixed>1.0</fixed>
+    <default/>
+    <nillable xsi:nil="true"/>
+    <fixedText>hello</fixedText>
+    <o:global o:flag="true" plain="1"><local xmlns="">1</local><o:qualified>2</o:qualified></o:global>
+    <included>2024-01-01</included>
+  </models>
+  <derived>
+    <item xsi:type="Extended" kind="k" more="1"><id>a</id><extra/></item>
+    <item xsi:type="Restricted" kind="k"><id>b</id></item>
+    <blocked xsi:type="Extended"><id>c</id></blocked>
+    <final><id>d</id></final>
+    <number xsi:type="xs:integer">12</number>
+    <number xsi:type="xs:decimal">1.5</number>
+    <any xsi:type="xs:date">2024-01-01</any>
+    <any><whatever>text</whatever></any>
+    <abstract xsi:type="o:Concrete" o:v="x"/>
+  </derived>
+  <wild>
+    <otherLax o:attr="3" f:free="x">
+      <o:thing>3</o:thing>
+      <f:unknown><o:thing>4</o:thing></f:unknown>
+    </otherLax>
+    <localSkip anything="goes"><x xmlns="">anything <y/></x></localSkip>
+    <listStrict o:attr="1"><o:thing>1</o:thing><included>2024-02-02</included></listStrict>
+  </wild>
+  <ids>
+    <node id="n1"/>
+    <node id="n2" ref="n1" refs="n1 n2 i1"/>
+    <idElement>i1</idElement>
+  </ids>
+</root>

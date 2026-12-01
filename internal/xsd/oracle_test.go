@@ -2,6 +2,7 @@ package xsd
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -76,6 +77,81 @@ func findingsText(fs []report.Finding) string {
 		sb.WriteString("    " + f.String() + "\n")
 	}
 	return sb.String()
+}
+
+// xmllintVerdict runs xmllint on a case and returns its verdict and its
+// messages without the file and element prefixes.
+func xmllintVerdict(t testing.TB, xmllint string, c oracleCase) (string, string) {
+	cmd := exec.Command(xmllint, "--noout", "--nonet", "--schema", schemaFiles[c.schema], "-")
+	cmd.Stdin = bytes.NewReader(c.data)
+	out, _ := cmd.CombinedOutput()
+	text := string(out)
+	var msgs []string
+	verdict := ""
+	for _, l := range strings.Split(text, "\n") {
+		switch {
+		case strings.Contains(l, "failed to compile"):
+			t.Fatalf("%s: xmllint cannot compile the schema: %s", c.id, text)
+		case strings.Contains(l, "parser error"):
+			verdict = "malformed"
+			msgs = append(msgs, strings.TrimPrefix(l, "-:"))
+		case strings.Contains(l, "Schemas validity error"):
+			line, msg, _ := strings.Cut(strings.TrimPrefix(l, "-:"), ":")
+			_, msg, _ = strings.Cut(msg, "Schemas validity error : ")
+			msgs = append(msgs, line+": "+msg)
+		case l == "- validates":
+			if verdict == "" {
+				verdict = "valid"
+			}
+		case l == "- fails to validate":
+			if verdict == "" {
+				verdict = "invalid"
+			}
+		}
+	}
+	if verdict == "" {
+		t.Fatalf("%s: unexpected xmllint output: %s", c.id, text)
+	}
+	return verdict, strings.ReplaceAll(strings.Join(msgs, " | "), "\t", " ")
+}
+
+// TestXmllint checks testdata/expected.tsv against xmllint, if installed;
+// with -update-golden it rewrites the file. It also lists where this
+// package differs from xmllint.
+func TestXmllint(t *testing.T) {
+	xmllint := xmllintPath()
+	if xmllint == "" {
+		t.Skip("xmllint not installed")
+	}
+	cases := loadCases(t)
+	expected := readExpected(t)
+	var out strings.Builder
+	out.WriteString("# Verdicts of xmllint (libxml2) for the oracle cases, written by\n")
+	out.WriteString("# go test ./internal/xsd -run TestXmllint -update-golden\n")
+	out.WriteString("# case\tverdict\tmessages\n")
+	agree := 0
+	for _, c := range cases {
+		verdict, msgs := xmllintVerdict(t, xmllint, c)
+		fmt.Fprintf(&out, "%s\t%s\t%s\n", c.id, verdict, msgs)
+		if e, ok := expected[c.id]; !*updateGolden && (!ok || e.verdict != verdict) {
+			t.Errorf("%s: xmllint says %s, expected.tsv %q", c.id, verdict, e.verdict)
+		}
+		got, fs := ourVerdict(t, c)
+		if os.Getenv("XSD_ORACLE_DUMP") != "" && (len(fs) > 0 || msgs != "") {
+			t.Logf("CASE %s\n  xmllint: %s\n  ours:\n%s", c.id, strings.ReplaceAll(msgs, " | ", "\n           "), findingsText(fs))
+		}
+		if got == verdict {
+			agree++
+		} else {
+			t.Logf("DIFF %s: we %s, xmllint %s: %s\n%s", c.id, got, verdict, msgs, findingsText(fs))
+		}
+	}
+	t.Logf("%d of %d cases agree with xmllint", agree, len(cases))
+	if *updateGolden {
+		if err := os.WriteFile("testdata/expected.tsv", []byte(out.String()), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestCorpusDirs validates every XML file below the directories in

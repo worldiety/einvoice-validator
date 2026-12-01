@@ -354,16 +354,15 @@ func (v *validator) children(n *dom.Node, t *complexType) {
 				v.unexpected(c, m)
 				failed = true
 			}
-			// After the first content model error, the remaining children are
-			// validated against a declaration found by name only.
+			// After the first content model error, the remaining children
+			// (the unexpected one included) are validated against the first
+			// particle of the model matching their name; elements the model
+			// does not know are skipped, as their declaration would be a
+			// guess.
 			if cm != nil {
 				if p, ok := cm.lookup(q); ok {
 					v.particle(c, p)
-					continue
 				}
-			}
-			if d := v.s.elements[q]; d != nil {
-				v.element(c, d)
 			}
 		}
 	}

@@ -140,7 +140,7 @@ func (t *simpleType) validate(s string, ns nsResolver) (value, *valueError) {
 			for item := range strings.SplitSeq(norm, " ") {
 				iv, err := t.item.validate(item, ns)
 				if err != nil {
-					return v, &valueError{"cvc-datatype-valid.1.2.2", fmt.Sprintf("'%s' is not a valid value of %s.", norm, t.typeRef())}
+					return v, &valueError{"cvc-datatype-valid.1.2.2", fmt.Sprintf("'%s' is not a valid value of %s: item: %s", norm, t.typeRef(), err.msg)}
 				}
 				v.items = append(v.items, iv)
 			}

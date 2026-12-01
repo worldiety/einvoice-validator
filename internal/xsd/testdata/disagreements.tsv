@@ -1,0 +1,28 @@
+# Cases where this package and xmllint (libxml2 2.9.13) disagree on the
+# verdict, each with its cause. TestGolden fails on any difference not
+# listed here and on any listed one that no longer occurs. References are
+# to XML Schema 1.0 Second Edition, Part 1 (Structures) and Part 2
+# (Datatypes). In every listed case libxml2 departs from the
+# specification; this package follows it.
+# case	explanation
+mutation/ubl-cdata-whitespace-in-element-only	Whitespace written as a CDATA section in element-only content. CDATA boundaries are not part of the infoset and cvc-complex-type.2.3 allows whitespace characters; libxml2 rejects any CDATA node in element-only content.
+mutation/ubl-xsi-type-whitespace	xsi:type=" cbc:IDType ": the attribute is validated as xs:QName, whose whiteSpace is collapse (Part 2 3.2.18, Part 1 cvc-elt.4.1). libxml2 resolves the prefix without collapsing.
+mutation/syn-xsi-type-padded	As ubl-xsi-type-whitespace, with " xs:integer ".
+mutation/syn-qname-padded	As ubl-xsi-type-whitespace, for the content of an xs:QName element (" o:thing ").
+mutation/ubl-date-whitespace	xs:date has whiteSpace collapse (fixed, Part 2 3.2.9), so leading and trailing whitespace is removed before the lexical check. libxml2 does not collapse the values of the date and time types.
+mutation/syn-duration-padded	As ubl-date-whitespace, for xs:duration (Part 2 3.2.6).
+mutation/ubl-decimal-25-digits	The value space of xs:decimal has no limit on the number of digits (Part 2 3.2.3); libxml2 rejects values with more than 24 significant digits.
+mutation/ubl-integer-25-digits	As ubl-decimal-25-digits, for xs:integer (ds:X509SerialNumber, which holds X.509 serial numbers of up to 49 digits in practice).
+mutation/ubl-ds-digest-invalid	'!' is outside the lexical space of xs:base64Binary (Part 2 3.2.16); libxml2 skips characters outside the base64 alphabet.
+mutation/syn-base64-bang	As ubl-ds-digest-invalid.
+mutation/syn-nmtokens-empty	The built-in list types have minLength 1 (Part 2 3.3.5), so an empty xs:NMTOKENS is invalid; libxml2 accepts the empty list.
+mutation/syn-idrefs-empty	As syn-nmtokens-empty, for xs:IDREFS (Part 2 3.3.10).
+mutation/syn-unsigned-byte-plus	+255 is in the lexical space of xs:unsignedByte, which is derived from xs:nonNegativeInteger by facets only (Part 2 3.3.24 and 3.3.20.1); libxml2 refuses any sign for the unsigned types.
+mutation/syn-float-exponent-no-digits	1E is not an xs:float: the exponent needs at least one digit (Part 2 3.2.4.1); libxml2 accepts it.
+mutation/syn-uri-ipv6-zone	xs:anyURI follows RFC 2396 as amended by RFC 2732 (Part 2 3.2.17), which has no IPv6 zone identifiers (added for RFC 3986 by RFC 6874); libxml2 checks RFC 3986 loosely and accepts any text in brackets.
+mutation/syn-uri-brackets-in-query	RFC 2732 adds [ and ] to the reserved characters, which RFC 2396 allows in a query; libxml2 checks RFC 3986, which does not allow them there.
+mutation/syn-datetime-enum-24	2023-12-31T24:00:00Z is the first instant of 2024-01-01 (Part 2 3.2.7), so it equals the enumerated 2024-01-01T00:00:00Z; libxml2 does not normalize hour 24 when comparing values.
+mutation/syn-fixed-equal-value	The fixed value constraint of an element is compared in the value space (Part 1 cvc-elt.5.2.2.2.2: the actual value must match the canonical representation of the constraint value), so 1.00 matches 1.0 for xs:decimal, as libxml2 itself does for attributes; libxml2 compares the strings for elements.
+mutation/syn-id-element-duplicate	ID uniqueness covers elements as well as attributes of type xs:ID (Part 1 cvc-id.2); libxml2 only registers attribute IDs.
+mutation/syn-idref-dangling	Every xs:IDREF must resolve to an ID of the document (Part 1 cvc-id.1); libxml2 does not check IDREF values in schema validation.
+mutation/syn-idrefs-dangling	As syn-idref-dangling, for an item of xs:IDREFS.

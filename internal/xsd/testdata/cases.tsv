@@ -1,0 +1,458 @@
+# Edits of the test documents, one case per line: id, schema (auto selects
+# by the document element; ubl-invoice, ubl-creditnote, cii, fx-<PROFILE>,
+# syn), base document (below testdata/), then pairs of text to find (must
+# occur exactly once) and its replacement, applied left to right. Columns
+# are separated by tabs. Escapes: \n newline, \t tab, \\ backslash; \e
+# alone is the empty string.
+#
+# ---- UBL: structure ----
+ubl-missing-id	auto	docs/ubl-signed.xml	  <cbc:ID>INV-2024-0001</cbc:ID>\n	\e
+ubl-wrong-order	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>\n  <cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30</cbc:IssueTime>\n  <cbc:IssueDate>2024-03-01</cbc:IssueDate>
+ubl-duplicate-single	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30</cbc:IssueTime><cbc:IssueTime>10:15:31</cbc:IssueTime>
+ubl-unknown-element	auto	docs/ubl-signed.xml	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference>	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference><cbc:Unknown>x</cbc:Unknown>
+ubl-foreign-element	auto	docs/ubl-signed.xml	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference>	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference><ex:Foreign/>
+ubl-wrong-namespace-child	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<cac:ID>PO-77</cac:ID>
+ubl-unqualified-child	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<ID xmlns="">PO-77</ID>
+ubl-default-namespace-child	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<ID>PO-77</ID>
+ubl-missing-line	auto	docs/ubl-signed.xml	  <cac:InvoiceLine>\n	  <!--\n	  </cac:InvoiceLine>\n	  -->\n
+ubl-missing-supplier	auto	docs/ubl-signed.xml	<cac:AccountingSupplierParty>	<!--	</cac:AccountingSupplierParty>	-->
+ubl-two-errors-same-parent	auto	docs/ubl-signed.xml	<cbc:Name>Example Supplier</cbc:Name>	<cbc:Name>Example Supplier</cbc:Name><cbc:Bad/>	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30</cbc:IssueTime><cbc:Bad/>
+ubl-text-in-element-only	auto	docs/ubl-signed.xml	<cac:OrderReference>	<cac:OrderReference>stray text
+ubl-whitespace-refs-in-element-only	auto	docs/ubl-signed.xml	<cac:OrderReference>	<cac:OrderReference>&#32;&#9;&#10;
+ubl-cdata-whitespace-in-element-only	auto	docs/ubl-signed.xml	<cac:OrderReference>	<cac:OrderReference><![CDATA[ ]]>
+ubl-child-in-simple-content	auto	docs/ubl-signed.xml	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference>	<cbc:BuyerReference>BUYER<cbc:Note>x</cbc:Note></cbc:BuyerReference>
+ubl-comment-in-simple-content	auto	docs/ubl-signed.xml	<cbc:BuyerReference>BUYER-REF-1</cbc:BuyerReference>	<cbc:BuyerReference>BUYER<!-- c -->-REF-1</cbc:BuyerReference>
+ubl-pi-in-element-only	auto	docs/ubl-signed.xml	<cac:OrderReference>	<cac:OrderReference><?pi data?>
+ubl-line-in-credit-note-position	auto	docs/ubl-signed.xml	<cac:InvoiceLine>	<cac:CreditNoteLine>	</cac:InvoiceLine>	</cac:CreditNoteLine>
+ubl-root-unknown	auto	docs/ubl-signed.xml	<Invoice xmlns=	<Invoce xmlns=	</Invoice>	</Invoce>
+ubl-root-wrong-namespace	auto	docs/ubl-signed.xml	<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"	<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-3"
+ubl-root-unqualified	auto	docs/ubl-signed.xml	<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"	<Invoice
+# ---- UBL: attributes ----
+ubl-missing-required-attribute	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount>5.00</cbc:Amount>
+ubl-unknown-attribute	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note foo="bar">Second note</cbc:Note>
+ubl-foreign-attribute	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note ex:foo="bar">Second note</cbc:Note>
+ubl-xml-lang-attribute	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note xml:lang="de">Second note</cbc:Note>
+ubl-language-attribute-invalid	auto	docs/ubl-signed.xml	languageID="de-DE"	languageID="de_DE"
+ubl-language-attribute-padded	auto	docs/ubl-signed.xml	languageID="de-DE"	languageID="  de-DE "
+ubl-anyuri-attribute-invalid	auto	docs/ubl-signed.xml	<cbc:InvoiceTypeCode listID="UNCL1001"	<cbc:InvoiceTypeCode listSchemeURI="%zz" listID="UNCL1001"
+ubl-xsi-unknown-attribute	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note xsi:foo="x">Second note</cbc:Note>
+ubl-xsi-schema-location	auto	docs/ubl-signed.xml	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">	xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2 UBL-Invoice-2.1.xsd" xsi:noNamespaceSchemaLocation="x.xsd">
+ubl-xsi-nil-true	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note xsi:nil="true"/>
+ubl-xsi-nil-false	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note xsi:nil="false">Second note</cbc:Note>
+ubl-xsi-type-same	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<cbc:ID xsi:type="cbc:IDType">PO-77</cbc:ID>
+ubl-xsi-type-base	auto	docs/ubl-signed.xml	<cbc:Note>Second note</cbc:Note>	<cbc:Note xmlns:udt="urn:oasis:names:specification:ubl:schema:xsd:UnqualifiedDataTypes-2" xsi:type="udt:TextType">Second note</cbc:Note>
+ubl-xsi-type-unknown	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<cbc:ID xsi:type="cbc:NoSuchType">PO-77</cbc:ID>
+ubl-xsi-type-unbound-prefix	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<cbc:ID xsi:type="nope:IDType">PO-77</cbc:ID>
+ubl-xsi-type-builtin-not-derived	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:decimal" currencyID="EUR">5.00</cbc:Amount>
+ubl-xsi-type-whitespace	auto	docs/ubl-signed.xml	<cbc:ID>PO-77</cbc:ID>	<cbc:ID xsi:type=" cbc:IDType ">PO-77</cbc:ID>
+# ---- UBL: values ----
+ubl-date-bad-month	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-13-01</cbc:IssueDate>
+ubl-date-feb-29-non-leap	auto	docs/ubl-signed.xml	<cbc:TaxPointDate>2024-02-29</cbc:TaxPointDate>	<cbc:TaxPointDate>2023-02-29</cbc:TaxPointDate>
+ubl-date-feb-29-1900	auto	docs/ubl-signed.xml	<cbc:TaxPointDate>2024-02-29</cbc:TaxPointDate>	<cbc:TaxPointDate>1900-02-29</cbc:TaxPointDate>
+ubl-date-feb-29-2000	auto	docs/ubl-signed.xml	<cbc:TaxPointDate>2024-02-29</cbc:TaxPointDate>	<cbc:TaxPointDate>2000-02-29</cbc:TaxPointDate>
+ubl-date-april-31	auto	docs/ubl-signed.xml	<cbc:DueDate>2024-03-31</cbc:DueDate>	<cbc:DueDate>2024-04-31</cbc:DueDate>
+ubl-date-utc	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-03-01Z</cbc:IssueDate>
+ubl-date-offset-max	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-03-01-14:00</cbc:IssueDate>
+ubl-date-offset-too-large	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-03-01+14:30</cbc:IssueDate>
+ubl-date-offset-no-colon	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-03-01+0100</cbc:IssueDate>
+ubl-date-whitespace	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate> 2024-03-01\n</cbc:IssueDate>
+ubl-date-two-digit-year	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>24-03-01</cbc:IssueDate>
+ubl-date-five-digit-year	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>12024-03-01</cbc:IssueDate>
+ubl-date-leading-zero-year	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>02024-03-01</cbc:IssueDate>
+ubl-date-negative-year	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>-2024-03-01</cbc:IssueDate>
+ubl-date-year-zero	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>0000-03-01</cbc:IssueDate>
+ubl-date-compact	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>20240301</cbc:IssueDate>
+ubl-date-with-time	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate>2024-03-01T00:00:00</cbc:IssueDate>
+ubl-date-empty	auto	docs/ubl-signed.xml	<cbc:IssueDate>2024-03-01</cbc:IssueDate>	<cbc:IssueDate/>
+ubl-time-24	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>24:00:00</cbc:IssueTime>
+ubl-time-24-past	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>24:00:01</cbc:IssueTime>
+ubl-time-fraction	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30.123456789</cbc:IssueTime>
+ubl-time-fraction-empty	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30.</cbc:IssueTime>
+ubl-time-no-seconds	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15</cbc:IssueTime>
+ubl-time-60-seconds	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:60</cbc:IssueTime>
+ubl-time-one-digit-hour	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>9:15:30</cbc:IssueTime>
+ubl-time-utc	auto	docs/ubl-signed.xml	<cbc:IssueTime>10:15:30</cbc:IssueTime>	<cbc:IssueTime>10:15:30Z</cbc:IssueTime>
+ubl-datetime-space	auto	docs/ubl-signed.xml	<xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>	<xades:SigningTime>2024-03-01 10:15:30+01:00</xades:SigningTime>
+ubl-datetime-lowercase-t	auto	docs/ubl-signed.xml	<xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>	<xades:SigningTime>2024-03-01t10:15:30+01:00</xades:SigningTime>
+ubl-datetime-local	auto	docs/ubl-signed.xml	<xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>	<xades:SigningTime>2024-03-01T10:15:30</xades:SigningTime>
+ubl-datetime-date-only	auto	docs/ubl-signed.xml	<xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>	<xades:SigningTime>2024-03-01</xades:SigningTime>
+ubl-decimal-comma	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">5,00</cbc:Amount>
+ubl-decimal-exponent	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">5E2</cbc:Amount>
+ubl-decimal-plus	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">+5.00</cbc:Amount>
+ubl-decimal-minus-zero	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">-0.00</cbc:Amount>
+ubl-decimal-dot-only	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">.</cbc:Amount>
+ubl-decimal-sign-only	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">-</cbc:Amount>
+ubl-decimal-empty	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR"></cbc:Amount>
+ubl-decimal-leading-dot	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">.5</cbc:Amount>
+ubl-decimal-trailing-dot	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">5.</cbc:Amount>
+ubl-decimal-25-digits	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">1234567890123456789012345</cbc:Amount>
+ubl-decimal-padded	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">\n  5.00\t</cbc:Amount>
+ubl-decimal-inner-space	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">5 .00</cbc:Amount>
+ubl-decimal-thousands	auto	docs/ubl-signed.xml	<cbc:Amount currencyID="EUR">5.00</cbc:Amount>	<cbc:Amount currencyID="EUR">1.000.00</cbc:Amount>
+ubl-boolean-yes	auto	docs/ubl-signed.xml	<cbc:CopyIndicator>false</cbc:CopyIndicator>	<cbc:CopyIndicator>yes</cbc:CopyIndicator>
+ubl-boolean-one	auto	docs/ubl-signed.xml	<cbc:CopyIndicator>false</cbc:CopyIndicator>	<cbc:CopyIndicator>1</cbc:CopyIndicator>
+ubl-boolean-upper	auto	docs/ubl-signed.xml	<cbc:CopyIndicator>false</cbc:CopyIndicator>	<cbc:CopyIndicator>TRUE</cbc:CopyIndicator>
+ubl-boolean-padded	auto	docs/ubl-signed.xml	<cbc:CopyIndicator>false</cbc:CopyIndicator>	<cbc:CopyIndicator> true </cbc:CopyIndicator>
+ubl-integer-fraction	auto	docs/ubl-signed.xml	<ds:X509SerialNumber>1234567890</ds:X509SerialNumber>	<ds:X509SerialNumber>12.0</ds:X509SerialNumber>
+ubl-integer-empty	auto	docs/ubl-signed.xml	<ds:X509SerialNumber>1234567890</ds:X509SerialNumber>	<ds:X509SerialNumber/>
+ubl-integer-negative	auto	docs/ubl-signed.xml	<ds:X509SerialNumber>1234567890</ds:X509SerialNumber>	<ds:X509SerialNumber>-17</ds:X509SerialNumber>
+ubl-integer-25-digits	auto	docs/ubl-signed.xml	<ds:X509SerialNumber>1234567890</ds:X509SerialNumber>	<ds:X509SerialNumber>1234567890123456789012345</ds:X509SerialNumber>
+ubl-base64-bang	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGVsbG8!d29ybGQ=
+ubl-base64-missing-padding	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGVsbG8gd29ybGQ
+ubl-base64-nonzero-pad-bits	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGVsbG8gd29ybGR=
+ubl-base64-spaces	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGVs bG8g d29y bGQ=
+ubl-base64-padding-inside	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGV=bG8gd29ybGQ=
+ubl-base64-url-alphabet	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	SGVs-G8_d29ybGQ=
+ubl-base64-empty	auto	docs/ubl-signed.xml	SGVsbG8gd29ybGQ=	\e
+ubl-anyuri-space	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	https://example.com/my documents/timesheet
+ubl-anyuri-bad-escape	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	https://example.com/%zz
+ubl-anyuri-two-fragments	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	https://example.com/a#b#c
+ubl-anyuri-empty	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	\e
+ubl-anyuri-relative	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	../timesheet.txt
+ubl-anyuri-colon-first	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	:timesheet
+ubl-anyuri-umlaut	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	https://example.com/Übersicht
+ubl-anyuri-port-letters	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	http://host:port/
+ubl-anyuri-ipv6	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	http://[2001:db8::7]:8080/x
+ubl-anyuri-ipv6-bad	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	http://[2001:db8::7::1]/x
+ubl-anyuri-query-only	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	?q=1
+ubl-anyuri-scheme-only	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	https:
+ubl-anyuri-mailto	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	mailto:someone@example.com
+ubl-anyuri-backslash	auto	docs/ubl-signed.xml	https://example.com/documents/timesheet?id=1#page2	C:\\docs\\timesheet.txt
+ubl-normalized-string-tabs	auto	docs/ubl-signed.xml	<cbc:ID>INV-2024-0001</cbc:ID>	<cbc:ID>\tINV-2024-0001\n</cbc:ID>
+ubl-id-duplicate	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">	<ds:SignatureValue Id="sig-1">
+ubl-id-duplicate-xades	auto	docs/ubl-signed.xml	<xades:SignedProperties Id="sig-1-props">	<xades:SignedProperties Id="ts-1">
+ubl-id-not-ncname	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">	<ds:SignatureValue Id="1sig">
+ubl-id-padded	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">	<ds:SignatureValue Id=" sig-1-value ">
+ubl-id-duplicate-after-collapse	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">	<ds:SignatureValue Id=" sig-1 ">
+ubl-enumeration-wrong-case	auto	docs/ubl-signed.xml	Qualifier="OIDAsURN"	Qualifier="OIDAsUrn"
+ubl-enumeration-padded	auto	docs/ubl-signed.xml	Qualifier="OIDAsURN"	Qualifier=" OIDAsURN"
+# ---- UBL: extension content and signatures ----
+ubl-ext-two-children	auto	docs/ubl-signed.xml	</ex:Custom>	</ex:Custom><ex:Second/>
+ubl-ext-target-namespace	auto	docs/ubl-signed.xml	<ex:Custom ex:flag="yes">	<ext:Custom>	</ex:Custom>	</ext:Custom>
+ubl-ext-ubl-element-only	auto	docs/ubl-signed.xml	<ex:Custom ex:flag="yes">	<ext:UBLExtensions/><ex:Custom ex:flag="yes">
+ubl-ext-no-namespace	auto	docs/ubl-signed.xml	<ex:Custom ex:flag="yes">	<Custom xmlns="">	</ex:Custom>	</Custom>
+ubl-ext-known-child-invalid	auto	docs/ubl-signed.xml	<cbc:Note>validated because	<cbc:Note languageID="!!">validated because
+ubl-ext-known-deep-invalid	auto	docs/ubl-signed.xml	<ex:Nested/>	<ex:Nested><cbc:IssueDate>2024-02-30</cbc:IssueDate></ex:Nested>
+ubl-ext-known-deep-valid	auto	docs/ubl-signed.xml	<ex:Nested/>	<ex:Nested><cbc:IssueDate>2024-02-28</cbc:IssueDate></ex:Nested>
+ubl-ext-known-apex-invalid	auto	docs/ubl-signed.xml	<ex:Custom ex:flag="yes">	<cbc:IssueDate>x</cbc:IssueDate><!--	</ex:Custom>	-->
+ubl-ext-empty-content	auto	docs/ubl-signed.xml	<ex:Custom ex:flag="yes">	<!--	</ex:Custom>	-->
+ubl-ext-xsi-type-in-lax	auto	docs/ubl-signed.xml	<ex:Nested/>	<ex:Nested xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:int">x</ex:Nested>
+ubl-ext-xsi-type-in-lax-valid	auto	docs/ubl-signed.xml	<ex:Nested/>	<ex:Nested xmlns:xs="http://www.w3.org/2001/XMLSchema" xsi:type="xs:int">12</ex:Nested>
+ubl-xades-wrong-order	auto	docs/ubl-signed.xml	<xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>	\e	</xades:SigningCertificate>	</xades:SigningCertificate><xades:SigningTime>2024-03-01T10:15:30+01:00</xades:SigningTime>
+ubl-xades-missing-target	auto	docs/ubl-signed.xml	<xades:QualifyingProperties Target="#sig-1">	<xades:QualifyingProperties>
+ubl-xades-strict-wildcard-unknown	auto	docs/ubl-signed.xml	</xades:SignatureTimeStamp>	</xades:SignatureTimeStamp><ex:Unknown/>
+ubl-xades-strict-wildcard-known	auto	docs/ubl-signed.xml	</xades:SignatureTimeStamp>	</xades:SignatureTimeStamp><cbc:Note>x</cbc:Note>
+ubl-xades-strict-wildcard-no-namespace	auto	docs/ubl-signed.xml	</xades:SignatureTimeStamp>	</xades:SignatureTimeStamp><Unknown xmlns=""/>
+ubl-xades-anytype-strict-attribute	auto	docs/ubl-signed.xml	<xades:ClaimedRole>	<xades:ClaimedRole ex:attr="x">
+ubl-xades-anytype-known-child	auto	docs/ubl-signed.xml	<ex:Detail>mixed content</ex:Detail>	<cbc:Note>x</cbc:Note>
+ubl-xades-anytype-known-child-invalid	auto	docs/ubl-signed.xml	<ex:Detail>mixed content</ex:Detail>	<cbc:IssueDate>x</cbc:IssueDate>
+ubl-xades-choice-both	auto	docs/ubl-signed.xml	<xades:SignaturePolicyImplied/>	<xades:SignaturePolicyImplied/><xades:SignaturePolicyImplied/>
+ubl-xades-anytype-element-content	auto	docs/ubl-signed.xml	<xades:SignaturePolicyImplied/>	<xades:SignaturePolicyImplied a="1">text<ex:x/></xades:SignaturePolicyImplied>
+ubl-xades-mimetype-child	auto	docs/ubl-signed.xml	<xades:MimeType>text/xml</xades:MimeType>	<xades:MimeType>text/<ex:x/>xml</xades:MimeType>
+ubl-xades-timestamp-missing-choice	auto	docs/ubl-signed.xml	<xades:EncapsulatedTimeStamp Encoding="http://uri.etsi.org/01903/v1.2.2#DER">dGltZXN0YW1w</xades:EncapsulatedTimeStamp>	\e
+ubl-xades-timestamp-two-choices	auto	docs/ubl-signed.xml	dGltZXN0YW1w</xades:EncapsulatedTimeStamp>	dGltZXN0YW1w</xades:EncapsulatedTimeStamp><xades:XMLTimeStamp>any <ex:t/></xades:XMLTimeStamp>
+ubl-xades-timestamp-include-after-c14n	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/><xades:Include URI="#a"/>
+ubl-xades-timestamp-include-before-c14n	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>	<xades:Include URI="#a" referencedData="true"/><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+ubl-xades-include-text	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>	<xades:Include URI="#a">text</xades:Include><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+ubl-xades-include-bad-boolean	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>	<xades:Include URI="#a" referencedData="yes"/><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"/>
+ubl-xades-xsi-type-abstract	auto	docs/ubl-signed.xml	<xades:SignatureTimeStamp Id="ts-1">	<xades:SignatureTimeStamp Id="ts-1" xsi:type="xades:GenericTimeStampType">
+ubl-xades-xsi-type-restriction	auto	docs/ubl-signed.xml	<xades:SignatureTimeStamp Id="ts-1">	<xades:SignatureTimeStamp Id="ts-1" xsi:type="xades:XAdESTimeStampType">
+ubl-xades141-invalid	auto	docs/ubl-signed.xml	<xades:EncapsulatedX509Certificate>Y2VydA==</xades:EncapsulatedX509Certificate>	<xades:Bad/>
+ubl-ds-object-text	auto	docs/ubl-signed.xml	<ds:Object>	<ds:Object Encoding="urn:x">text
+ubl-ds-transform-other	auto	docs/ubl-signed.xml	<ds:XPath>	<ex:Other a="b"/><ds:XPath>
+ubl-ds-transform-same-namespace	auto	docs/ubl-signed.xml	<ds:XPath>	<ds:Other/><ds:XPath>
+ubl-ds-missing-c14n	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2006/12/xml-c14n11"/>	\e
+ubl-ds-missing-algorithm	auto	docs/ubl-signed.xml	<ds:CanonicalizationMethod Algorithm="http://www.w3.org/2006/12/xml-c14n11"/>	<ds:CanonicalizationMethod/>
+ubl-ds-digest-invalid	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">c2lnbmF0dXJlIHZhbHVl</ds:SignatureValue>	<ds:SignatureValue Id="sig-1-value">c2lnbmF0dXJlIHZhbHVl!</ds:SignatureValue>
+ubl-ds-x509data-empty	auto	docs/ubl-signed.xml	<ds:X509Data>	<ds:X509Data/><!--	</ds:X509Data>	-->
+ubl-ds-hmac-invalid	auto	docs/ubl-signed.xml	<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>	<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"><ds:HMACOutputLength>abc</ds:HMACOutputLength></ds:SignatureMethod>
+ubl-ds-hmac-valid	auto	docs/ubl-signed.xml	<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"/>	<ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256">text<ds:HMACOutputLength>160</ds:HMACOutputLength><ex:Param/></ds:SignatureMethod>
+ubl-ds-keyinfo-text	auto	docs/ubl-signed.xml	<ds:KeyInfo>	<ds:KeyInfo>text
+ubl-ds-two-signed-info	auto	docs/ubl-signed.xml	<ds:SignatureValue Id="sig-1-value">	<ds:SignedInfo/><ds:SignatureValue Id="sig-1-value">
+ubl-sig-no-signature-information	auto	docs/ubl-signed.xml	<sig:UBLDocumentSignatures>	<sig:UBLDocumentSignatures/><!--	</sig:UBLDocumentSignatures>	-->
+# ---- UBL credit note ----
+cn-invoice-line	auto	corpus/cen-ubl-tc434-creditnote1.xml	<cac:CreditNoteLine>	<cac:InvoiceLine>	</cac:CreditNoteLine>	</cac:InvoiceLine>
+cn-invoice-type-code	auto	corpus/cen-ubl-tc434-creditnote1.xml	<cbc:CreditNoteTypeCode>381</cbc:CreditNoteTypeCode>	<cbc:InvoiceTypeCode>381</cbc:InvoiceTypeCode>
+cn-as-invoice	ubl-invoice	corpus/cen-ubl-tc434-creditnote1.xml
+inv-as-credit-note	ubl-creditnote	docs/ubl-signed.xml
+# ---- CII ----
+cii-missing-context	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<rsm:ExchangedDocumentContext>	<!--	</rsm:ExchangedDocumentContext>	-->
+cii-wrong-order	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:ID>123456XX</ram:ID>\n        <ram:TypeCode>380</ram:TypeCode>	<ram:TypeCode>380</ram:TypeCode>\n        <ram:ID>123456XX</ram:ID>
+cii-unknown-element	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:BuyerReference>04011000-12345-03</ram:BuyerReference>	<ram:BuyerReference>04011000-12345-03</ram:BuyerReference><ram:Foo/>
+cii-duplicate-buyer-reference	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:BuyerReference>04011000-12345-03</ram:BuyerReference>	<ram:BuyerReference>04011000-12345-03</ram:BuyerReference><ram:BuyerReference>2</ram:BuyerReference>
+cii-namespace-swap	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:BuyerReference>04011000-12345-03</ram:BuyerReference>	<rsm:BuyerReference>04011000-12345-03</rsm:BuyerReference>
+cii-datetime-choice-both	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<udt:DateTimeString format="102">20160404</udt:DateTimeString>	<udt:DateTimeString format="102">20160404</udt:DateTimeString><udt:DateTime>2016-04-04T00:00:00</udt:DateTime>
+cii-datetime-xsd	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<udt:DateTimeString format="102">20160404</udt:DateTimeString>	<udt:DateTime>2016-04-04T00:00:00</udt:DateTime>
+cii-datetime-xsd-date-only	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<udt:DateTimeString format="102">20160404</udt:DateTimeString>	<udt:DateTime>2016-04-04</udt:DateTime>
+cii-datetime-string-free	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<udt:DateTimeString format="102">20160404</udt:DateTimeString>	<udt:DateTimeString format="102">anything</udt:DateTimeString>
+cii-datetime-empty	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<udt:DateTimeString format="102">20160404</udt:DateTimeString>	\e
+cii-decimal-comma	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:ChargeAmount>288.79</ram:ChargeAmount>	<ram:ChargeAmount>288,79</ram:ChargeAmount>
+cii-percent-sign	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:BasisAmount>314.86</ram:BasisAmount>\n                <ram:CategoryCode>S</ram:CategoryCode>\n                <ram:RateApplicablePercent>7</ram:RateApplicablePercent>	<ram:BasisAmount>314.86</ram:BasisAmount>\n                <ram:CategoryCode>S</ram:CategoryCode>\n                <ram:RateApplicablePercent>7%</ram:RateApplicablePercent>
+cii-quantity-no-unit	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:BilledQuantity unitCode="XPP">1</ram:BilledQuantity>\n            </ram:SpecifiedLineTradeDelivery>\n            <ram:SpecifiedLineTradeSettlement>\n                <ram:ApplicableTradeTax>\n                    <ram:TypeCode>VAT</ram:TypeCode>\n                    <ram:CategoryCode>S</ram:CategoryCode>\n                    <ram:RateApplicablePercent>7</ram:RateApplicablePercent>\n                </ram:ApplicableTradeTax>\n                <ram:BillingSpecifiedPeriod>	<ram:BilledQuantity>1</ram:BilledQuantity>\n            </ram:SpecifiedLineTradeDelivery>\n            <ram:SpecifiedLineTradeSettlement>\n                <ram:ApplicableTradeTax>\n                    <ram:TypeCode>VAT</ram:TypeCode>\n                    <ram:CategoryCode>S</ram:CategoryCode>\n                    <ram:RateApplicablePercent>7</ram:RateApplicablePercent>\n                </ram:ApplicableTradeTax>\n                <ram:BillingSpecifiedPeriod>
+cii-type-code-list-id	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:TypeCode>380</ram:TypeCode>	<ram:TypeCode listID="X">380</ram:TypeCode>
+cii-fixed-attribute-wrong	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>	<ram:InvoiceCurrencyCode listAgencyID="5">EUR</ram:InvoiceCurrencyCode>
+cii-fixed-attribute-right	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:InvoiceCurrencyCode>EUR</ram:InvoiceCurrencyCode>	<ram:InvoiceCurrencyCode listAgencyID=" 6 ">EUR</ram:InvoiceCurrencyCode>
+cii-element-in-text	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:Name>[Seller name]</ram:Name>	<ram:Name>[Seller <ram:Name/>name]</ram:Name>
+cii-text-in-empty-delivery	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:ApplicableHeaderTradeDelivery/>	<ram:ApplicableHeaderTradeDelivery>text</ram:ApplicableHeaderTradeDelivery>
+cii-text-in-element-only	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:SpecifiedTradePaymentTerms>	<ram:SpecifiedTradePaymentTerms>text
+cii-root-unqualified	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<rsm:CrossIndustryInvoice xmlns:rsm	<CrossIndustryInvoice xmlns:rsm	</rsm:CrossIndustryInvoice>	</CrossIndustryInvoice>
+cii-amount-currency-attribute	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:TaxTotalAmount currencyID="EUR">22.04</ram:TaxTotalAmount>	<ram:TaxTotalAmount currencyID=" EURO ">22.04</ram:TaxTotalAmount>
+cii-amount-unknown-attribute	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:TaxTotalAmount currencyID="EUR">22.04</ram:TaxTotalAmount>	<ram:TaxTotalAmount unit="EUR">22.04</ram:TaxTotalAmount>
+cii-indicator	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:SpecifiedTradePaymentTerms>	<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>maybe</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>1</ram:ActualAmount></ram:SpecifiedTradeAllowanceCharge><ram:SpecifiedTradePaymentTerms>
+cii-indicator-valid	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:SpecifiedTradePaymentTerms>	<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>true</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>1</ram:ActualAmount></ram:SpecifiedTradeAllowanceCharge><ram:SpecifiedTradePaymentTerms>
+cii-iban-whitespace	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:IBANID>DE79000000001234567890</ram:IBANID>	<ram:IBANID>  DE79 0000 0000 1234 5678 90 </ram:IBANID>
+cii-line-after-header	auto	corpus/xr-01.01a-INVOICE_uncefact.xml	<ram:ApplicableHeaderTradeDelivery/>	<ram:ApplicableHeaderTradeDelivery/><ram:IncludedSupplyChainTradeLineItem/>
+# ---- Factur-X ----
+fx-min-three-tax-registrations	fx-MINIMUM	docs/fx-minimum.xml	</ram:SellerTradeParty>	<ram:SpecifiedTaxRegistration><ram:ID schemeID="VA">X</ram:ID></ram:SpecifiedTaxRegistration></ram:SellerTradeParty>
+fx-min-three-tax-totals	fx-MINIMUM	docs/fx-minimum.xml	<ram:GrandTotalAmount>	<ram:TaxTotalAmount>1</ram:TaxTotalAmount><ram:TaxTotalAmount>2</ram:TaxTotalAmount><ram:GrandTotalAmount>
+fx-min-two-tax-totals	fx-MINIMUM	docs/fx-minimum.xml	<ram:GrandTotalAmount>	<ram:TaxTotalAmount>1</ram:TaxTotalAmount><ram:GrandTotalAmount>
+fx-min-missing-guideline	fx-MINIMUM	docs/fx-minimum.xml	<ram:GuidelineSpecifiedDocumentContextParameter>	<!--	</ram:GuidelineSpecifiedDocumentContextParameter>	-->
+fx-min-format-missing	fx-MINIMUM	docs/fx-minimum.xml	<udt:DateTimeString format="102">	<udt:DateTimeString>
+fx-min-delivery-child	fx-MINIMUM	docs/fx-minimum.xml	<ram:ApplicableHeaderTradeDelivery/>	<ram:ApplicableHeaderTradeDelivery><ram:ID>1</ram:ID></ram:ApplicableHeaderTradeDelivery>
+fx-min-delivery-whitespace	fx-MINIMUM	docs/fx-minimum.xml	<ram:ApplicableHeaderTradeDelivery/>	<ram:ApplicableHeaderTradeDelivery>\n    </ram:ApplicableHeaderTradeDelivery>
+fx-min-delivery-comment	fx-MINIMUM	docs/fx-minimum.xml	<ram:ApplicableHeaderTradeDelivery/>	<ram:ApplicableHeaderTradeDelivery><!-- nothing --></ram:ApplicableHeaderTradeDelivery>
+fx-min-line-item	fx-MINIMUM	docs/fx-minimum.xml	<ram:ApplicableHeaderTradeAgreement>	<ram:IncludedSupplyChainTradeLineItem/><ram:ApplicableHeaderTradeAgreement>
+fx-min-amount-exponent	fx-MINIMUM	docs/fx-minimum.xml	<ram:GrandTotalAmount>119.00</ram:GrandTotalAmount>	<ram:GrandTotalAmount>1.19e2</ram:GrandTotalAmount>
+fx-min-attribute-on-text	fx-MINIMUM	docs/fx-minimum.xml	<ram:Name>Example Customer</ram:Name>	<ram:Name languageID="de">Example Customer</ram:Name>
+fx-min-scheme-id-padded	fx-MINIMUM	docs/fx-minimum.xml	<ram:ID schemeID="0002">	<ram:ID schemeID="  0002  ">
+fx-min-as-extended	fx-EXTENDED	docs/fx-minimum.xml
+fx-en16931-unknown	fx-EN16931	corpus/cen-CII_example1.xml	</rsm:ExchangedDocument>	<ram:Unknown/></rsm:ExchangedDocument>
+fx-basic-extended-element	fx-BASIC	corpus/cen-CII_example6.xml	<rsm:ExchangedDocumentContext>	<rsm:ExchangedDocumentContext><ram:TestIndicator><udt:Indicator>true</udt:Indicator></ram:TestIndicator>
+fx-extended-test-indicator	fx-EXTENDED	corpus/cen-CII_example6.xml	<rsm:ExchangedDocumentContext>	<rsm:ExchangedDocumentContext><ram:TestIndicator><udt:Indicator>true</udt:Indicator></ram:TestIndicator>
+# ---- synthetic: built-in types ----
+syn-language-underscore	syn	synthetic/syn.xml	<language>de-CH-1996</language>	<language>de_CH</language>
+syn-language-long	syn	synthetic/syn.xml	<language>de-CH-1996</language>	<language>abcdefghi</language>
+syn-language-trailing-dash	syn	synthetic/syn.xml	<language>de-CH-1996</language>	<language>de-</language>
+syn-language-digit-first	syn	synthetic/syn.xml	<language>de-CH-1996</language>	<language>1de</language>
+syn-nmtoken-space	syn	synthetic/syn.xml	<NMTOKEN>-.a1</NMTOKEN>	<NMTOKEN>a b</NMTOKEN>
+syn-nmtoken-empty	syn	synthetic/syn.xml	<NMTOKEN>-.a1</NMTOKEN>	<NMTOKEN/>
+syn-nmtokens-empty	syn	synthetic/syn.xml	<NMTOKENS> a b  c </NMTOKENS>	<NMTOKENS> </NMTOKENS>
+syn-nmtokens-bad-item	syn	synthetic/syn.xml	<NMTOKENS> a b  c </NMTOKENS>	<NMTOKENS>a @</NMTOKENS>
+syn-name-digit	syn	synthetic/syn.xml	<Name>_a:b</Name>	<Name>1a</Name>
+syn-ncname-colon	syn	synthetic/syn.xml	<NCName>a-b.c</NCName>	<NCName>a:b</NCName>
+syn-ncname-unicode	syn	synthetic/syn.xml	<NCName>a-b.c</NCName>	<NCName>Ärger·ü</NCName>
+syn-qname-unbound	syn	synthetic/syn.xml	<QName>o:thing</QName>	<QName>nope:thing</QName>
+syn-qname-two-colons	syn	synthetic/syn.xml	<QName>o:thing</QName>	<QName>o:a:b</QName>
+syn-qname-padded	syn	synthetic/syn.xml	<QName>o:thing</QName>	<QName> o:thing </QName>
+syn-boolean-yes	syn	synthetic/syn.xml	<boolean>1</boolean>	<boolean>yes</boolean>
+syn-decimal-exponent	syn	synthetic/syn.xml	<decimal>.5</decimal>	<decimal>1e2</decimal>
+syn-decimal-double-sign	syn	synthetic/syn.xml	<decimal>.5</decimal>	<decimal>--5</decimal>
+syn-integer-fraction	syn	synthetic/syn.xml	<integer>+0012</integer>	<integer>1.0</integer>
+syn-integer-trailing-dot	syn	synthetic/syn.xml	<integer>+0012</integer>	<integer>12.</integer>
+syn-non-positive-one	syn	synthetic/syn.xml	<nonPositiveInteger>-0</nonPositiveInteger>	<nonPositiveInteger>1</nonPositiveInteger>
+syn-negative-zero	syn	synthetic/syn.xml	<negativeInteger>-1</negativeInteger>	<negativeInteger>-0</negativeInteger>
+syn-long-overflow	syn	synthetic/syn.xml	<long>-9223372036854775808</long>	<long>9223372036854775808</long>
+syn-long-underflow	syn	synthetic/syn.xml	<long>-9223372036854775808</long>	<long>-9223372036854775809</long>
+syn-int-overflow	syn	synthetic/syn.xml	<int>2147483647</int>	<int>2147483648</int>
+syn-short-underflow	syn	synthetic/syn.xml	<short>-32768</short>	<short>-32769</short>
+syn-byte-overflow	syn	synthetic/syn.xml	<byte>127</byte>	<byte>128</byte>
+syn-byte-leading-zeros	syn	synthetic/syn.xml	<byte>127</byte>	<byte>-000000000000000000000000127</byte>
+syn-non-negative-minus	syn	synthetic/syn.xml	<nonNegativeInteger>0</nonNegativeInteger>	<nonNegativeInteger>-1</nonNegativeInteger>
+syn-non-negative-minus-zero	syn	synthetic/syn.xml	<nonNegativeInteger>0</nonNegativeInteger>	<nonNegativeInteger>-0</nonNegativeInteger>
+syn-unsigned-long-overflow	syn	synthetic/syn.xml	<unsignedLong>18446744073709551615</unsignedLong>	<unsignedLong>18446744073709551616</unsignedLong>
+syn-unsigned-int-overflow	syn	synthetic/syn.xml	<unsignedInt>4294967295</unsignedInt>	<unsignedInt>4294967296</unsignedInt>
+syn-unsigned-short-overflow	syn	synthetic/syn.xml	<unsignedShort>65535</unsignedShort>	<unsignedShort>65536</unsignedShort>
+syn-unsigned-byte-plus	syn	synthetic/syn.xml	<unsignedByte>255</unsignedByte>	<unsignedByte>+255</unsignedByte>
+syn-unsigned-byte-overflow	syn	synthetic/syn.xml	<unsignedByte>255</unsignedByte>	<unsignedByte>256</unsignedByte>
+syn-positive-zero	syn	synthetic/syn.xml	<positiveInteger>1</positiveInteger>	<positiveInteger>0</positiveInteger>
+syn-float-plus-inf	syn	synthetic/syn.xml	<float>INF</float>	<float>+INF</float>
+syn-float-lower-inf	syn	synthetic/syn.xml	<float>INF</float>	<float>inf</float>
+syn-float-lower-nan	syn	synthetic/syn.xml	<float>NaN</float>	<float>nan</float>
+syn-float-exponent-no-digits	syn	synthetic/syn.xml	<float>-1.5E3</float>	<float>1E</float>
+syn-float-exponent-plus	syn	synthetic/syn.xml	<float>-1.5E3</float>	<float>1E+2</float>
+syn-float-exponent-fraction	syn	synthetic/syn.xml	<float>-1.5E3</float>	<float>1E2.5</float>
+syn-float-overflow	syn	synthetic/syn.xml	<float>-1.5E3</float>	<float>1E40</float>
+syn-float-hex	syn	synthetic/syn.xml	<float>-1.5E3</float>	<float>0x1p3</float>
+syn-double-dot-exponent	syn	synthetic/syn.xml	<double>1e-300</double>	<double>.e1</double>
+syn-duration-p-only	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P</duration>
+syn-duration-t-only	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1DT</duration>
+syn-duration-seconds-without-t	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1S</duration>
+syn-duration-negative-component	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P-1D</duration>
+syn-duration-fraction-days	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1.5D</duration>
+syn-duration-repeated	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1Y1Y</duration>
+syn-duration-wrong-order	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1D1Y</duration>
+syn-duration-minutes-months	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration>P1MT1M</duration>
+syn-duration-padded	syn	synthetic/syn.xml	<duration>P0D</duration>	<duration> P1D </duration>
+syn-datetime-no-t	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-12-31</dateTime>
+syn-datetime-feb-30	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-02-30T00:00:00</dateTime>
+syn-datetime-hour-25	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-01-01T25:00:00</dateTime>
+syn-datetime-tz-15	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-01-01T00:00:00+15:00</dateTime>
+syn-datetime-dot-z	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-01-01T00:00:00.Z</dateTime>
+syn-datetime-tz-minutes-60	syn	synthetic/syn.xml	<dateTime>2024-12-31T24:00:00Z</dateTime>	<dateTime>2024-01-01T00:00:00+01:60</dateTime>
+syn-time-tz	syn	synthetic/syn.xml	<time>00:00:00</time>	<time>12:00:00+01:00</time>
+syn-time-minute-60	syn	synthetic/syn.xml	<time>00:00:00</time>	<time>12:60:00</time>
+syn-gyearmonth-13	syn	synthetic/syn.xml	<gYearMonth>2024-02</gYearMonth>	<gYearMonth>2024-13</gYearMonth>
+syn-gyear-two-digits	syn	synthetic/syn.xml	<gYear>2024+01:00</gYear>	<gYear>24</gYear>
+syn-gmonthday-feb-30	syn	synthetic/syn.xml	<gMonthDay>--02-29</gMonthDay>	<gMonthDay>--02-30</gMonthDay>
+syn-gmonthday-apr-31	syn	synthetic/syn.xml	<gMonthDay>--02-29</gMonthDay>	<gMonthDay>--04-31</gMonthDay>
+syn-gday-32	syn	synthetic/syn.xml	<gDay>---31</gDay>	<gDay>---32</gDay>
+syn-gmonth-13	syn	synthetic/syn.xml	<gMonth>--12</gMonth>	<gMonth>--13</gMonth>
+syn-gmonth-old-form	syn	synthetic/syn.xml	<gMonth>--12</gMonth>	<gMonth>--12--</gMonth>
+syn-hex-odd	syn	synthetic/syn.xml	<hexBinary>0aFF</hexBinary>	<hexBinary>abc</hexBinary>
+syn-hex-bad-digit	syn	synthetic/syn.xml	<hexBinary>0aFF</hexBinary>	<hexBinary>0g</hexBinary>
+syn-base64-bang	syn	synthetic/syn.xml	<base64Binary>QUJD RA==</base64Binary>	<base64Binary>QUJD!</base64Binary>
+syn-base64-short	syn	synthetic/syn.xml	<base64Binary>QUJD RA==</base64Binary>	<base64Binary>QQ=</base64Binary>
+syn-base64-pad-bits	syn	synthetic/syn.xml	<base64Binary>QUJD RA==</base64Binary>	<base64Binary>QR==</base64Binary>
+syn-base64-space-in-padding	syn	synthetic/syn.xml	<base64Binary>QUJD RA==</base64Binary>	<base64Binary>QUJD RA= =</base64Binary>
+syn-base64-triple-pad	syn	synthetic/syn.xml	<base64Binary>QUJD RA==</base64Binary>	<base64Binary>QUJD R===</base64Binary>
+syn-uri-ipv6-unclosed	syn	synthetic/syn.xml	<anyURI>http://[::1]:8080/</anyURI>	<anyURI>http://[::1/</anyURI>
+syn-uri-ipv6-zone	syn	synthetic/syn.xml	<anyURI>http://[::1]:8080/</anyURI>	<anyURI>http://[fe80::1%25eth0]/</anyURI>
+syn-uri-hash-only	syn	synthetic/syn.xml	<anyURI>urn:isbn:0451450523</anyURI>	<anyURI>#</anyURI>
+syn-uri-double-hash	syn	synthetic/syn.xml	<anyURI>urn:isbn:0451450523</anyURI>	<anyURI>##</anyURI>
+syn-uri-brackets-in-path	syn	synthetic/syn.xml	<anyURI>urn:isbn:0451450523</anyURI>	<anyURI>http://host/a[1]</anyURI>
+syn-uri-brackets-in-query	syn	synthetic/syn.xml	<anyURI>urn:isbn:0451450523</anyURI>	<anyURI>http://host/a?x[1]=2</anyURI>
+syn-uri-percent-end	syn	synthetic/syn.xml	<anyURI>urn:isbn:0451450523</anyURI>	<anyURI>http://host/a%2</anyURI>
+syn-entity	syn	synthetic/syn.xml	<anySimpleType>	<ENTITY>logo</ENTITY><anySimpleType>
+syn-anytype-xsi-int	syn	synthetic/syn.xml	<untyped any="attribute"><child/>text</untyped>	<untyped xsi:type="xs:int">12</untyped>
+syn-anytype-xsi-int-bad	syn	synthetic/syn.xml	<untyped any="attribute"><child/>text</untyped>	<untyped xsi:type="xs:int">x</untyped>
+syn-anytype-xsi-unknown	syn	synthetic/syn.xml	<untyped any="attribute"><child/>text</untyped>	<untyped xsi:type="xs:nope">x</untyped>
+syn-anytype-known-child-invalid	syn	synthetic/syn.xml	<untyped any="attribute"><child/>text</untyped>	<untyped><included>x</included></untyped>
+# ---- synthetic: facets ----
+syn-enum-missing	syn	synthetic/syn.xml	<code>A</code>	<code>D</code>
+syn-enum-case	syn	synthetic/syn.xml	<code>A</code>	<code>a</code>
+syn-enum-collapsed	syn	synthetic/syn.xml	<code>A</code>	<code>\tC\nC </code>
+syn-pattern-lower	syn	synthetic/syn.xml	<pattern>AB12</pattern>	<pattern>ab12</pattern>
+syn-pattern-long	syn	synthetic/syn.xml	<pattern>AB12</pattern>	<pattern>AB123</pattern>
+syn-pattern-alternative	syn	synthetic/syn.xml	<pattern>AB12</pattern>	<pattern>X</pattern>
+syn-pattern-two-steps-first	syn	synthetic/syn.xml	<pattern2>DE12</pattern2>	<pattern2>XX</pattern2>
+syn-pattern-two-steps-second	syn	synthetic/syn.xml	<pattern2>DE12</pattern2>	<pattern2>DX</pattern2>
+syn-length-short	syn	synthetic/syn.xml	<length3>abc</length3>	<length3>ab</length3>
+syn-length-long	syn	synthetic/syn.xml	<length3>abc</length3>	<length3>abcd</length3>
+syn-length-runes	syn	synthetic/syn.xml	<length3>abc</length3>	<length3>äöü</length3>
+syn-length-astral	syn	synthetic/syn.xml	<length3>abc</length3>	<length3>a😀b</length3>
+syn-min-length	syn	synthetic/syn.xml	<minMax>ab</minMax>	<minMax>a</minMax>
+syn-max-length	syn	synthetic/syn.xml	<minMax>ab</minMax>	<minMax>abcde</minMax>
+syn-length-after-replace	syn	synthetic/syn.xml	<minMax>ab</minMax>	<minMax>\ta\t</minMax>
+syn-fraction-digits	syn	synthetic/syn.xml	<amount>123.45</amount>	<amount>123.456</amount>
+syn-fraction-digits-trailing-zero	syn	synthetic/syn.xml	<amount>123.45</amount>	<amount>123.450000</amount>
+syn-total-digits	syn	synthetic/syn.xml	<amount>123.45</amount>	<amount>12345.6</amount>
+syn-total-digits-ok	syn	synthetic/syn.xml	<amount>123.45</amount>	<amount>00012345</amount>
+syn-total-digits-fraction	syn	synthetic/syn.xml	<amount>123.45</amount>	<amount>0.001</amount>
+syn-min-inclusive	syn	synthetic/syn.xml	<percent>1</percent>	<percent>0</percent>
+syn-max-exclusive	syn	synthetic/syn.xml	<percent>1</percent>	<percent>100</percent>
+syn-min-exclusive	syn	synthetic/syn.xml	<rate>10.5</rate>	<rate>0</rate>
+syn-max-inclusive	syn	synthetic/syn.xml	<rate>10.5</rate>	<rate>10.50001</rate>
+syn-date-before	syn	synthetic/syn.xml	<century>2000-01-01</century>	<century>1999-12-31</century>
+syn-date-after	syn	synthetic/syn.xml	<century>2000-01-01</century>	<century>2100-01-01</century>
+syn-date-bound-timezone	syn	synthetic/syn.xml	<century>2000-01-01</century>	<century>2000-01-01Z</century>
+syn-date-bound-timezone-inside	syn	synthetic/syn.xml	<century>2000-01-01</century>	<century>2000-01-02Z</century>
+syn-datetime-enum-local	syn	synthetic/syn.xml	<newYear>2024-01-01T01:00:00+01:00</newYear>	<newYear>2024-01-01T00:00:00</newYear>
+syn-datetime-enum-offset	syn	synthetic/syn.xml	<newYear>2024-01-01T01:00:00+01:00</newYear>	<newYear>2023-12-31T23:00:00-01:00</newYear>
+syn-datetime-enum-fraction	syn	synthetic/syn.xml	<newYear>2024-01-01T01:00:00+01:00</newYear>	<newYear>2024-01-01T00:00:00.000Z</newYear>
+syn-datetime-enum-24	syn	synthetic/syn.xml	<newYear>2024-01-01T01:00:00+01:00</newYear>	<newYear>2023-12-31T24:00:00Z</newYear>
+syn-duration-bound-month	syn	synthetic/syn.xml	<short>P27D</short>	<short>P1M</short>
+syn-duration-bound-30-days	syn	synthetic/syn.xml	<short>P27D</short>	<short>P30D</short>
+syn-duration-bound-32-days	syn	synthetic/syn.xml	<short>P27D</short>	<short>P32D</short>
+syn-duration-bound-hours	syn	synthetic/syn.xml	<short>P27D</short>	<short>PT671H</short>
+syn-float-bound-low	syn	synthetic/syn.xml	<ratio>-1.5</ratio>	<ratio>-1.6</ratio>
+syn-float-bound-high	syn	synthetic/syn.xml	<ratio>-1.5</ratio>	<ratio>11</ratio>
+syn-float-bound-nan	syn	synthetic/syn.xml	<ratio>-1.5</ratio>	<ratio>NaN</ratio>
+syn-float-bound-inf	syn	synthetic/syn.xml	<ratio>-1.5</ratio>	<ratio>INF</ratio>
+syn-hex-length	syn	synthetic/syn.xml	<twoOctets>CAFE</twoOctets>	<twoOctets>CAFEBA</twoOctets>
+syn-base64-length	syn	synthetic/syn.xml	<smallBlob>AAECAw==</smallBlob>	<smallBlob>AAECAwQ=</smallBlob>
+syn-list-bad-item	syn	synthetic/syn.xml	<numbers>1 2 3 4 5</numbers>	<numbers>1 x 3</numbers>
+syn-list-max-length	syn	synthetic/syn.xml	<fewNumbers> 1  2 3 </fewNumbers>	<fewNumbers>1 2 3 4</fewNumbers>
+syn-list-of-enum	syn	synthetic/syn.xml	<codes>A B A</codes>	<codes>A D</codes>
+syn-union-no-member	syn	synthetic/syn.xml	<intOrNone>42</intOrNone>	<intOrNone>nothing</intOrNone>
+syn-union-enum	syn	synthetic/syn.xml	<smallUnion>2</smallUnion>	<smallUnion>3</smallUnion>
+syn-union-enum-padded	syn	synthetic/syn.xml	<smallUnion>2</smallUnion>	<smallUnion> 02 </smallUnion>
+syn-whitespace-collapse-enum	syn	synthetic/syn.xml	<collapsed>  a   b </collapsed>	<collapsed>ab</collapsed>
+syn-qname-enum-other	syn	synthetic/syn.xml	<names xmlns:x="urn:syn:other">x:thing</names>	<names xmlns:x="urn:syn:other">x:other</names>
+syn-qname-enum-wrong-namespace	syn	synthetic/syn.xml	<names xmlns:x="urn:syn:other">x:thing</names>	<names xmlns:x="urn:syn:wrong">x:thing</names>
+syn-boolean-pattern	syn	synthetic/syn.xml	<flag>true</flag>	<flag>1</flag>
+syn-simple-restriction-bound	syn	synthetic/syn.xml	<priced currency="A" exact="true">999.00</priced>	<priced currency="A" exact="true">1000</priced>
+syn-simple-restriction-attr-enum	syn	synthetic/syn.xml	<priced currency="A" exact="true">999.00</priced>	<priced currency="D">1</priced>
+syn-simple-restriction-attr-missing	syn	synthetic/syn.xml	<priced currency="A" exact="true">999.00</priced>	<priced>1</priced>
+syn-simple-restriction-prohibited	syn	synthetic/syn.xml	<priced currency="A" exact="true">999.00</priced>	<priced currency="A" note="n">1</priced>
+syn-simple-restriction-default-attr	syn	synthetic/syn.xml	<priced currency="A" exact="true">999.00</priced>	<priced currency="A" exact="maybe">1</priced>
+# ---- synthetic: content models ----
+syn-counted-too-few	syn	synthetic/syn.xml	<counted><a>1</a><a>2</a><b/></counted>	<counted><a>1</a><b/></counted>
+syn-counted-too-many	syn	synthetic/syn.xml	<counted><a>1</a><a>2</a><b/></counted>	<counted><a/><a/><a/><a/></counted>
+syn-counted-max	syn	synthetic/syn.xml	<counted><a>1</a><a>2</a><b/></counted>	<counted><a/><a/><a/><b/></counted>
+syn-counted-empty	syn	synthetic/syn.xml	<counted><a>1</a><a>2</a><b/></counted>	<counted/>
+syn-nested-one-iteration	syn	synthetic/syn.xml	<nested><x/><y/><y/><x/><x/><y/></nested>	<nested><x/><y/></nested>
+syn-nested-four-iterations	syn	synthetic/syn.xml	<nested><x/><y/><y/><x/><x/><y/></nested>	<nested><x/><x/><x/><x/></nested>
+syn-nested-three-y	syn	synthetic/syn.xml	<nested><x/><y/><y/><x/><x/><y/></nested>	<nested><x/><y/><y/><y/><x/></nested>
+syn-nested-y-first	syn	synthetic/syn.xml	<nested><x/><y/><y/><x/><x/><y/></nested>	<nested><y/><x/><x/></nested>
+syn-group-value-first	syn	synthetic/syn.xml	<pairs><key>k1</key><value>v1</value><key>k2</key><key>k3</key></pairs>	<pairs><value>v1</value><key>k1</key></pairs>
+syn-group-two-values	syn	synthetic/syn.xml	<pairs><key>k1</key><value>v1</value><key>k2</key><key>k3</key></pairs>	<pairs><key>k1</key><value/><value/></pairs>
+syn-choice-both	syn	synthetic/syn.xml	<either><first/><second/></either>	<either><first/><other/></either>
+syn-choice-second-only	syn	synthetic/syn.xml	<either><first/><second/></either>	<either><second/></either>
+syn-choice-other	syn	synthetic/syn.xml	<either><first/><second/></either>	<either><other/></either>
+syn-choice-empty	syn	synthetic/syn.xml	<either><first/><second/></either>	<either/>
+syn-all-any-order	syn	synthetic/syn.xml	<unordered><r/><p/></unordered>	<unordered><q/><r/><p/></unordered>
+syn-all-missing	syn	synthetic/syn.xml	<unordered><r/><p/></unordered>	<unordered><p/><q/></unordered>
+syn-all-twice	syn	synthetic/syn.xml	<unordered><r/><p/></unordered>	<unordered><p/><r/><p/></unordered>
+syn-all-unknown	syn	synthetic/syn.xml	<unordered><r/><p/></unordered>	<unordered><p/><s/><r/></unordered>
+syn-all-optional-twice	syn	synthetic/syn.xml	<optionalAll/>	<optionalAll><p/><p/></optionalAll>
+syn-all-optional-one	syn	synthetic/syn.xml	<optionalAll/>	<optionalAll><p/></optionalAll>
+syn-mixed-unknown	syn	synthetic/syn.xml	<text>Some <b>bold</b>	<text>Some <i>bold</i>
+syn-empty-text	syn	synthetic/syn.xml	<empty at="1"><!-- only a comment --></empty>	<empty at="1">x</empty>
+syn-empty-whitespace	syn	synthetic/syn.xml	<empty at="1"><!-- only a comment --></empty>	<empty at="1"> </empty>
+syn-empty-child	syn	synthetic/syn.xml	<empty at="1"><!-- only a comment --></empty>	<empty at="1"><x/></empty>
+syn-empty-bad-attribute	syn	synthetic/syn.xml	<empty at="1"><!-- only a comment --></empty>	<empty at="one"/>
+syn-many-too-few	syn	synthetic/syn.xml	<many><m/><m/><m/><m/></many>	<many><m/><m/></many>
+syn-many-other	syn	synthetic/syn.xml	<many><m/><m/><m/><m/></many>	<many><m/><m/><m/><n/></many>
+syn-fixed-equal-value	syn	synthetic/syn.xml	<fixed>1.0</fixed>	<fixed>1.00</fixed>
+syn-fixed-other	syn	synthetic/syn.xml	<fixed>1.0</fixed>	<fixed>2</fixed>
+syn-fixed-empty	syn	synthetic/syn.xml	<fixed>1.0</fixed>	<fixed/>
+syn-fixed-invalid	syn	synthetic/syn.xml	<fixed>1.0</fixed>	<fixed>x</fixed>
+syn-default-invalid	syn	synthetic/syn.xml	<default/>	<default>x</default>
+syn-default-whitespace	syn	synthetic/syn.xml	<default/>	<default> </default>
+syn-nil-with-content	syn	synthetic/syn.xml	<nillable xsi:nil="true"/>	<nillable xsi:nil="true">1</nillable>
+syn-nil-bad-boolean	syn	synthetic/syn.xml	<nillable xsi:nil="true"/>	<nillable xsi:nil="maybe"/>
+syn-nil-false-empty	syn	synthetic/syn.xml	<nillable xsi:nil="true"/>	<nillable xsi:nil="false"/>
+syn-nil-false-value	syn	synthetic/syn.xml	<nillable xsi:nil="true"/>	<nillable xsi:nil="0">5</nillable>
+syn-fixed-mixed-other	syn	synthetic/syn.xml	<fixedText>hello</fixedText>	<fixedText>bye</fixedText>
+syn-fixed-mixed-empty	syn	synthetic/syn.xml	<fixedText>hello</fixedText>	<fixedText/>
+syn-unqualified-local-qualified	syn	synthetic/syn.xml	<local xmlns="">1</local>	<o:local>1</o:local>
+syn-qualified-local-unqualified	syn	synthetic/syn.xml	<o:qualified>2</o:qualified>	<qualified xmlns="">2</qualified>
+syn-qualified-attribute-unqualified	syn	synthetic/syn.xml	<o:global o:flag="true" plain="1">	<o:global flag="true" plain="1">
+syn-unqualified-attribute-qualified	syn	synthetic/syn.xml	<o:global o:flag="true" plain="1">	<o:global o:flag="true" o:plain="1">
+syn-included-invalid	syn	synthetic/syn.xml	<included>2024-01-01</included>	<included>x</included>
+# ---- synthetic: derivation and xsi:type ----
+syn-abstract-type	syn	synthetic/syn.xml	<item xsi:type="Restricted" kind="k"><id>b</id></item>	<item><id>b</id></item>
+syn-abstract-xsi-type	syn	synthetic/syn.xml	<item xsi:type="Restricted" kind="k"><id>b</id></item>	<item xsi:type="Base"><id>b</id></item>
+syn-extension-missing-base-child	syn	synthetic/syn.xml	<item xsi:type="Extended" kind="k" more="1"><id>a</id><extra/></item>	<item xsi:type="Extended" kind="k" more="1"><extra/></item>
+syn-extension-order	syn	synthetic/syn.xml	<item xsi:type="Extended" kind="k" more="1"><id>a</id><extra/></item>	<item xsi:type="Extended"><extra/><id>a</id></item>
+syn-extension-attribute-type	syn	synthetic/syn.xml	<item xsi:type="Extended" kind="k" more="1"><id>a</id><extra/></item>	<item xsi:type="Extended" more="x"><id>a</id></item>
+syn-restriction-required	syn	synthetic/syn.xml	<item xsi:type="Restricted" kind="k"><id>b</id></item>	<item xsi:type="Restricted"><id>b</id></item>
+syn-restriction-prohibited	syn	synthetic/syn.xml	<item xsi:type="Restricted" kind="k"><id>b</id></item>	<item xsi:type="Restricted" kind="k" opt="x"><id>b</id></item>
+syn-restriction-extra-element	syn	synthetic/syn.xml	<item xsi:type="Restricted" kind="k"><id>b</id></item>	<item xsi:type="Restricted" kind="k"><id>b</id><extra/></item>
+syn-block-restriction	syn	synthetic/syn.xml	<blocked xsi:type="Extended"><id>c</id></blocked>	<blocked xsi:type="Restricted" kind="k"><id>c</id></blocked>
+syn-type-block-extension	syn	synthetic/syn.xml	<final><id>d</id></final>	<final xsi:type="FinalExtended"><id>d</id></final>
+syn-xsi-type-string-on-decimal	syn	synthetic/syn.xml	<number xsi:type="xs:integer">12</number>	<number xsi:type="xs:string">12</number>
+syn-xsi-type-integer-value	syn	synthetic/syn.xml	<number xsi:type="xs:integer">12</number>	<number xsi:type="xs:integer">1.5</number>
+syn-xsi-type-float-on-decimal	syn	synthetic/syn.xml	<number xsi:type="xs:integer">12</number>	<number xsi:type="xs:float">1</number>
+syn-xsi-type-complex-on-simple	syn	synthetic/syn.xml	<number xsi:type="xs:integer">12</number>	<number xsi:type="Extended"><id>a</id></number>
+syn-xsi-type-padded	syn	synthetic/syn.xml	<number xsi:type="xs:integer">12</number>	<number xsi:type=" xs:integer ">12</number>
+syn-xsi-type-anytype-date	syn	synthetic/syn.xml	<any xsi:type="xs:date">2024-01-01</any>	<any xsi:type="xs:date">2024-01-32</any>
+syn-xsi-type-anytype-complex	syn	synthetic/syn.xml	<any xsi:type="xs:date">2024-01-01</any>	<any xsi:type="Extended" kind="k"><id>x</id></any>
+syn-abstract-imported	syn	synthetic/syn.xml	<abstract xsi:type="o:Concrete" o:v="x"/>	<abstract/>
+syn-abstract-imported-attribute	syn	synthetic/syn.xml	<abstract xsi:type="o:Concrete" o:v="x"/>	<abstract xsi:type="o:Concrete" v="x"/>
+# ---- synthetic: wildcards ----
+syn-other-lax-target-namespace	syn	synthetic/syn.xml	<o:thing>3</o:thing>	<code>A</code>
+syn-other-lax-no-namespace	syn	synthetic/syn.xml	<o:thing>3</o:thing>	<thing xmlns="">3</thing>
+syn-other-lax-invalid-known	syn	synthetic/syn.xml	<o:thing>3</o:thing>	<o:thing>three</o:thing>
+syn-other-lax-invalid-nested	syn	synthetic/syn.xml	<f:unknown><o:thing>4</o:thing></f:unknown>	<f:unknown><o:thing>four</o:thing></f:unknown>
+syn-other-lax-attribute-invalid	syn	synthetic/syn.xml	<otherLax o:attr="3" f:free="x">	<otherLax o:attr="three" f:free="x">
+syn-other-lax-attribute-local	syn	synthetic/syn.xml	<otherLax o:attr="3" f:free="x">	<otherLax local="3">
+syn-local-skip-namespaced	syn	synthetic/syn.xml	<localSkip anything="goes">	<localSkip anything="goes"><o:thing>x</o:thing>
+syn-local-skip-namespaced-attribute	syn	synthetic/syn.xml	<localSkip anything="goes">	<localSkip o:attr="1">
+syn-local-skip-deep-invalid	syn	synthetic/syn.xml	<x xmlns="">anything <y/></x>	<x xmlns=""><o:thing>not an int</o:thing></x>
+syn-list-strict-other-namespace	syn	synthetic/syn.xml	<listStrict o:attr="1">	<listStrict o:attr="1"><f:x/>
+syn-list-strict-undeclared	syn	synthetic/syn.xml	<listStrict o:attr="1">	<listStrict o:attr="1"><o:undeclared/>
+syn-list-strict-attribute-undeclared	syn	synthetic/syn.xml	<listStrict o:attr="1">	<listStrict o:other="1">
+syn-list-strict-target-namespace	syn	synthetic/syn.xml	<listStrict o:attr="1">	<listStrict><code>A</code>
+syn-root-fixed-attribute	syn	synthetic/syn.xml	version="1.00"	version="2.0"
+syn-root-fixed-attribute-equal	syn	synthetic/syn.xml	version="1.00"	version=" 1 "
+syn-root-wildcard-attribute	syn	synthetic/syn.xml	f:anything="free"	f:anything="free" o:unknown="1"
+syn-root-group-attribute	syn	synthetic/syn.xml	o:attr="5"	o:attr="five"
+# ---- synthetic: IDs ----
+syn-id-duplicate	syn	synthetic/syn.xml	<node id="n2"	<node id="n1"
+syn-id-element-duplicate	syn	synthetic/syn.xml	<idElement>i1</idElement>	<idElement>n1</idElement>
+syn-id-not-ncname	syn	synthetic/syn.xml	<node id="n1"/>	<node id="1n"/>
+syn-idref-dangling	syn	synthetic/syn.xml	ref="n1"	ref="n9"
+syn-idrefs-dangling	syn	synthetic/syn.xml	refs="n1 n2 i1"	refs="n1 n9"
+syn-idrefs-empty	syn	synthetic/syn.xml	refs="n1 n2 i1"	refs=" "
+syn-idref-forward	syn	synthetic/syn.xml	<node id="n1"/>	<node id="n1" ref="i1"/>

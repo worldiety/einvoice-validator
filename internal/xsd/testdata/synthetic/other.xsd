@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic schema written for the tests of this package: the imported
+     namespace, with global attributes and an unqualified element form. -->
+<schema xmlns="http://www.w3.org/2001/XMLSchema" xmlns:o="urn:syn:other"
+        targetNamespace="urn:syn:other" attributeFormDefault="qualified">
+  <element name="global">
+    <complexType>
+      <sequence>
+        <element name="local" type="int" minOccurs="0"/>
+        <element name="qualified" type="int" form="qualified" minOccurs="0"/>
+      </sequence>
+      <attribute name="flag" type="boolean"/>
+      <attribute name="plain" type="int" form="unqualified"/>
+    </complexType>
+  </element>
+  <element name="thing" type="int"/>
+  <attribute name="attr" type="int"/>
+  <attributeGroup name="foreign">
+    <attribute ref="o:attr"/>
+    <anyAttribute namespace="urn:example:free" processContents="skip"/>
+  </attributeGroup>
+  <complexType name="Abstract" abstract="true">
+    <sequence/>
+  </complexType>
+  <complexType name="Concrete">
+    <complexContent>
+      <extension base="o:Abstract">
+        <attribute name="v" type="string"/>
+      </extension>
+    </complexContent>
+  </complexType>
+</schema>
