@@ -31,6 +31,15 @@ of `resources/ubl/2.1/xsd/maindoc/` and `resources/xrechnung/3.0.2/xsl/`.
 
 ## Updating
 
-Download the new release, verify its checksum, replace the directory with the
-same subset of files and update this file and the pinned versions in
-`rules.go`. The test suites under `testdata/` must still pass.
+`internal/cmd/rulesync` downloads a release, checks its SHA-256 and writes
+exactly the subset described above (the licence files are kept):
+
+```sh
+go run ./internal/cmd/rulesync \
+  -kosit <URL of the configuration zip> -kosit-sha256 <SHA-256> \
+  -mustang <URL of the Mustang validator jar> -mustang-sha256 <SHA-256>
+```
+
+Run with the URLs and checksums above, it reproduces this directory byte for
+byte. After an update, adjust the versions in `rules.go` and this file; the
+tests (XRechnung test suite under `testdata/`) must still pass.
