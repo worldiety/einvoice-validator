@@ -50,6 +50,7 @@ func TestLoadRefuses(t *testing.T) {
 		{"EDC", `<xs:complexType name="c"><xs:sequence><xs:element name="a" type="xs:int"/><xs:element name="b"/><xs:element name="a" type="xs:string"/></xs:sequence></xs:complexType>`, false, 3, "declared twice with different types"},
 		{"facet not applicable", `<xs:simpleType name="s"><xs:restriction base="xs:decimal"><xs:length value="2"/></xs:restriction></xs:simpleType>`, false, 3, "facet length does not apply"},
 		{"bad pattern", `<xs:simpleType name="s"><xs:restriction base="xs:string"><xs:pattern value="(a"/></xs:restriction></xs:simpleType>`, false, 3, "invalid pattern"},
+		{"untranslatable pattern", `<xs:simpleType name="s"><xs:restriction base="xs:string"><xs:pattern value="a{1,2000}"/></xs:restriction></xs:simpleType>`, true, 3, "quantifier above 1000"},
 		{"bad enumeration", `<xs:simpleType name="s"><xs:restriction base="xs:int"><xs:enumeration value="x"/></xs:restriction></xs:simpleType>`, false, 3, "enumeration value"},
 		{"bad default", `<xs:element name="e" type="xs:int" default="x"/>`, false, 3, "value constraint"},
 		{"default and fixed", `<xs:attribute name="a" default="1" fixed="1"/>`, false, 3, "mutually exclusive"},

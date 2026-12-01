@@ -40,7 +40,8 @@ func (s *Schema) lookupType(q qname) typeDef {
 }
 
 // Validate validates a document (or an element as the validation root)
-// and returns one finding per violation, in document order of detection.
+// and returns one finding per violation, in document order (unresolved
+// IDREFs last).
 // The document element must match a global element declaration.
 //
 // Findings have Source [report.SourceSchema] and Severity [report.Error];

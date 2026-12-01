@@ -822,6 +822,9 @@ func (l *loader) applyFacets(t, base *simpleType, kids []*schemaElem) {
 		case "pattern":
 			re, err := xmlregex.CompileXSD(val)
 			if err != nil {
+				if strings.Contains(err.Error(), "not supported") || strings.Contains(err.Error(), "unsupported") {
+					l.unsupported(k, "pattern: %v", err)
+				}
 				l.fail(k, "invalid pattern: %v", err)
 			}
 			patterns = append(patterns, &pattern{src: val, re: re})
