@@ -1,0 +1,613 @@
+package pdfa
+
+import (
+	"bytes"
+
+	"github.com/worldiety/einvoice-validator/internal/pdf"
+)
+
+// operators defined in ISO 32000-1, Annex A.
+var knownOperators = map[string]bool{
+	"b": true, "B": true, "b*": true, "B*": true, "BDC": true, "BI": true, "BMC": true, "BT": true, "BX": true,
+	"c": true, "cm": true, "CS": true, "cs": true, "d": true, "d0": true, "d1": true, "Do": true, "DP": true,
+	"EI": true, "EMC": true, "ET": true, "EX": true, "f": true, "F": true, "f*": true, "G": true, "g": true,
+	"gs": true, "h": true, "i": true, "ID": true, "j": true, "J": true, "K": true, "k": true, "l": true,
+	"m": true, "M": true, "MP": true, "n": true, "q": true, "Q": true, "re": true, "RG": true, "rg": true,
+	"ri": true, "s": true, "S": true, "SC": true, "sc": true, "SCN": true, "scn": true, "sh": true,
+	"T*": true, "Tc": true, "Td": true, "TD": true, "Tf": true, "TJ": true, "Tj": true, "TL": true,
+	"Tm": true, "Tr": true, "Ts": true, "Tw": true, "Tz": true, "v": true, "w": true, "W": true,
+	"W*": true, "y": true, "'": true, "\"": true,
+}
+
+// gstate is the part of the graphics state the checks track. Colour
+// spaces are checked when they are used for painting (like veraPDF does),
+// not when they are set.
+type gstate struct {
+	// fill and stroke are the current colour space objects (a name or an
+	// array); nil means the initial DeviceGray.
+	fill, stroke pdf.Object
+	op, OP       bool
+	opm          int64
+	tr           int64
+	font         *fontInfo
+}
+
+func newGState() *gstate {
+	return &gstate{fill: pdf.Name("DeviceGray"), stroke: pdf.Name("DeviceGray")}
+}
+
+// paint checks the colour spaces used by a painting operation.
+func (s *contentScan) paint(gs *gstate, fill, stroke bool) {
+	if fill {
+		if cs := s.c.checkColorSpace(gs.fill, s, s.loc, 0); cs != nil && gs.op && gs.opm == 1 && cs.isICCCMYK() {
+			s.c.fail("6.2.4.2-2", s.loc, "ICCBased CMYK fill colour with overprinting and OPM 1")
+		}
+	}
+	if stroke {
+		if cs := s.c.checkColorSpace(gs.stroke, s, s.loc, 0); cs != nil && gs.OP && gs.opm == 1 && cs.isICCCMYK() {
+			s.c.fail("6.2.4.2-2", s.loc, "ICCBased CMYK stroke colour with overprinting and OPM 1")
+		}
+	}
+}
+
+// contentScan scans one content stream.
+type contentScan struct {
+	c *checker
+	// res is the resource dictionary of the stream; parents are the
+	// resource dictionaries of the enclosing streams, innermost last.
+	res     pdf.Dict
+	parents []pdf.Dict
+	// ownResources reports that the stream has its own Resources entry
+	// (pages may inherit them from the page tree).
+	ownResources bool
+	loc          string
+	depth        int
+	// page is the page state shared by all streams of a page.
+	page *pageState
+	// qBase is the q nesting level of the enclosing stream.
+	qBase int
+}
+
+// pageState collects facts over all content of a page.
+type pageState struct {
+	transparency bool
+}
+
+const maxFormDepth = 32
+
+// lookup finds a named resource of the given category. inherited reports
+// that the name was found only in an enclosing stream's resources.
+func (s *contentScan) lookup(cat pdf.Name, name pdf.Name) (obj pdf.Object, inherited bool) {
+	if d := s.c.dict(s.res.Get(cat)); d != nil {
+		if v, ok := d[name]; ok {
+			return v, false
+		}
+	}
+	for i := len(s.parents) - 1; i >= 0; i-- {
+		if d := s.c.dict(s.parents[i].Get(cat)); d != nil {
+			if v, ok := d[name]; ok {
+				return v, true
+			}
+		}
+	}
+	return nil, false
+}
+
+// resource looks up a named resource and reports 6.2.2-2 if the stream
+// relies on inherited resources.
+func (s *contentScan) resource(cat pdf.Name, name pdf.Name) pdf.Object {
+	obj, inherited := s.lookup(cat, name)
+	if inherited && !s.ownResources {
+		s.c.fail("6.2.2-2", s.loc, "resource %s /%s is not in the resources of the content stream", cat, name)
+	}
+	return obj
+}
+
+func (c *checker) contentData(o pdf.Object) []byte {
+	switch v := c.resolve(o).(type) {
+	case *pdf.Stream:
+		data, err := c.doc.Decode(v)
+		if err != nil && len(data) == 0 {
+			return nil
+		}
+		return data
+	case pdf.Array:
+		var buf bytes.Buffer
+		for _, e := range v {
+			if s := c.stream(e); s != nil {
+				data, err := c.doc.Decode(s)
+				if err != nil && len(data) == 0 {
+					continue
+				}
+				buf.Write(data)
+				buf.WriteByte('\n')
+			}
+		}
+		return buf.Bytes()
+	}
+	return nil
+}
+
+// scan runs over the operators of data.
+func (s *contentScan) scan(data []byte) {
+	gs := newGState()
+	stack := []*gstate{}
+	for op, err := range pdf.ContentOperations(data, 0) {
+		if err != nil {
+			break
+		}
+		args := op.Operands
+		for _, a := range args {
+			s.c.walkSyntax(a, s.loc, 0)
+		}
+		if op.Inline != nil {
+			s.c.walkSyntax(op.Inline.Dict, s.loc, 0)
+		}
+		switch op.Operator {
+		case "q":
+			cp := *gs
+			stack = append(stack, gs)
+			gs = &cp
+			if len(stack)+s.qBase > 28 {
+				s.c.fail("6.1.13-8", s.loc, "q nesting level %d", len(stack)+s.qBase)
+			}
+		case "Q":
+			if len(stack) > 0 {
+				gs = stack[len(stack)-1]
+				stack = stack[:len(stack)-1]
+			}
+		case "g":
+			gs.fill = pdf.Name("DeviceGray")
+		case "G":
+			gs.stroke = pdf.Name("DeviceGray")
+		case "rg":
+			gs.fill = pdf.Name("DeviceRGB")
+		case "RG":
+			gs.stroke = pdf.Name("DeviceRGB")
+		case "k":
+			gs.fill = pdf.Name("DeviceCMYK")
+		case "K":
+			gs.stroke = pdf.Name("DeviceCMYK")
+		case "cs", "CS":
+			if len(args) < 1 {
+				continue
+			}
+			n, _ := args[0].(pdf.Name)
+			var csObj pdf.Object = n
+			switch n {
+			case "DeviceGray", "DeviceRGB", "DeviceCMYK", "Pattern":
+			default:
+				csObj = s.resource("ColorSpace", n)
+			}
+			if op.Operator == "cs" {
+				gs.fill = csObj
+			} else {
+				gs.stroke = csObj
+			}
+		case "sc", "SC", "scn", "SCN":
+			cur := gs.fill
+			if op.Operator == "SC" || op.Operator == "SCN" {
+				cur = gs.stroke
+			}
+			if s.c.csFamily(cur) == "Pattern" && len(args) > 0 {
+				if n, ok := args[len(args)-1].(pdf.Name); ok {
+					s.usePattern(s.resource("Pattern", n), gs)
+				}
+			}
+		case "f", "F", "f*":
+			s.paint(gs, true, false)
+		case "S", "s":
+			s.paint(gs, false, true)
+		case "B", "B*", "b", "b*":
+			s.paint(gs, true, true)
+		case "gs":
+			if len(args) < 1 {
+				continue
+			}
+			n, _ := args[0].(pdf.Name)
+			s.useExtGState(s.resource("ExtGState", n), gs)
+		case "ri":
+			if len(args) > 0 {
+				s.c.checkIntent(args[0], s.loc)
+			}
+		case "sh":
+			if len(args) > 0 {
+				if n, ok := args[0].(pdf.Name); ok {
+					s.useShading(s.resource("Shading", n), gs)
+				}
+			}
+		case "Do":
+			if len(args) > 0 {
+				if n, ok := args[0].(pdf.Name); ok {
+					s.useXObject(s.resource("XObject", n), gs, len(stack))
+				}
+			}
+		case "BI":
+			if op.Inline != nil {
+				s.useInlineImage(op.Inline, gs)
+			}
+		case "Tf":
+			if len(args) > 0 {
+				if n, ok := args[0].(pdf.Name); ok {
+					obj := s.resource("Font", n)
+					gs.font = s.c.useFont(obj, s.loc, s)
+				}
+			}
+		case "Tr":
+			if len(args) > 0 {
+				if v, ok := pdf.AsInt(args[0]); ok {
+					gs.tr = v
+				}
+			}
+		case "Tj", "'":
+			if len(args) > 0 {
+				s.showText(gs, args[len(args)-1])
+			}
+		case "\"":
+			if len(args) > 0 {
+				s.showText(gs, args[len(args)-1])
+			}
+		case "TJ":
+			if len(args) > 0 {
+				if a, ok := args[0].(pdf.Array); ok {
+					for _, e := range a {
+						if _, isStr := e.(pdf.String); isStr {
+							s.showText(gs, e)
+						}
+					}
+				}
+			}
+		case "BDC", "DP":
+			// marked content properties need no checks
+		default:
+			if !knownOperators[op.Operator] {
+				s.c.fail("6.2.2-1", s.loc, "operator %q", op.Operator)
+			}
+		}
+	}
+}
+
+// showText checks the colours and glyphs shown with the current font.
+func (s *contentScan) showText(gs *gstate, str pdf.Object) {
+	st, ok := str.(pdf.String)
+	if !ok {
+		return
+	}
+	s.paint(gs, true, true)
+	if gs.font == nil {
+		return
+	}
+	s.c.showGlyphs(gs.font, st.Value, gs.tr, s.loc)
+}
+
+// child creates a scan for a nested content stream (form XObject,
+// pattern, appearance stream or glyph procedure).
+func (s *contentScan) child(res pdf.Dict, own bool, l string, qBase int) *contentScan {
+	parents := append(append([]pdf.Dict{}, s.parents...), s.res)
+	if !own {
+		res = nil
+	}
+	return &contentScan{c: s.c, res: res, parents: parents, ownResources: own, loc: l, depth: s.depth + 1, page: s.page, qBase: qBase}
+}
+
+func (s *contentScan) useXObject(obj pdf.Object, gs *gstate, qLevel int) {
+	st := s.c.stream(obj)
+	if st == nil {
+		return
+	}
+	l := loc(obj, s.loc)
+	switch s.c.name(st.Dict.Get("Subtype")) {
+	case "Image":
+		if mask, _ := pdf.AsBool(s.c.resolve(st.Dict.Get("ImageMask"))); mask {
+			// stencil masks are painted with the fill colour
+			s.paint(gs, true, false)
+		}
+		s.c.checkImage(obj, l, s)
+	case "Form":
+		s.useForm(obj, st, l, qLevel+s.qBase)
+	case "PS":
+		s.c.fail("6.2.9-3", l, "")
+	}
+}
+
+func (s *contentScan) useForm(obj pdf.Object, st *pdf.Stream, l string, qBase int) {
+	d := st.Dict
+	if d.Has("OPI") || s.c.name(d.Get("Subtype2")) == "PS" || d.Has("PS") {
+		s.c.fail("6.2.9-1", l, "")
+	}
+	if d.Has("Ref") {
+		s.c.fail("6.2.9-2", l, "")
+	}
+	if g := s.c.dict(d.Get("Group")); g != nil && s.c.name(g.Get("S")) == "Transparency" {
+		s.page.transparency = true
+		if cs := g.Get("CS"); cs != nil {
+			s.c.checkColorSpace(cs, s, l, 0)
+		}
+	}
+	if s.depth >= maxFormDepth {
+		return
+	}
+	r, isRef := obj.(pdf.Ref)
+	if isRef {
+		if s.c.scannedStreams[r] {
+			return
+		}
+		s.c.scannedStreams[r] = true
+	}
+	resObj := d.Get("Resources")
+	res := s.c.dict(resObj)
+	child := s.child(res, resObj != nil, l, qBase)
+	child.scan(s.c.contentData(obj))
+}
+
+func (s *contentScan) usePattern(obj pdf.Object, gs *gstate) {
+	d := s.c.dict(obj)
+	if d == nil {
+		return
+	}
+	if r, ok := obj.(pdf.Ref); ok {
+		if s.c.checkedPattern[r] {
+			return
+		}
+		s.c.checkedPattern[r] = true
+	}
+	l := loc(obj, s.loc)
+	pt, _ := pdf.AsInt(s.c.resolve(d.Get("PatternType")))
+	switch pt {
+	case 1:
+		if s.depth >= maxFormDepth {
+			return
+		}
+		resObj := d.Get("Resources")
+		child := s.child(s.c.dict(resObj), resObj != nil, l, 0)
+		child.scan(s.c.contentData(obj))
+	case 2:
+		s.useShading(d.Get("Shading"), gs)
+		if g := d.Get("ExtGState"); g != nil {
+			s.useExtGState(g, &gstate{})
+		}
+	}
+}
+
+func (s *contentScan) useShading(obj pdf.Object, gs *gstate) {
+	d := s.c.dict(obj)
+	if d == nil {
+		return
+	}
+	if r, ok := obj.(pdf.Ref); ok {
+		if s.c.checkedShading[r] {
+			return
+		}
+		s.c.checkedShading[r] = true
+	}
+	if cs := d.Get("ColorSpace"); cs != nil {
+		s.c.checkColorSpace(cs, s, loc(obj, s.loc), 0)
+	}
+}
+
+var allowedBlendModes = map[pdf.Name]bool{
+	"Normal": true, "Compatible": true, "Multiply": true, "Screen": true, "Overlay": true, "Darken": true,
+	"Lighten": true, "ColorDodge": true, "ColorBurn": true, "HardLight": true, "SoftLight": true,
+	"Difference": true, "Exclusion": true, "Hue": true, "Saturation": true, "Color": true, "Luminosity": true,
+}
+
+var allowedIntents = map[pdf.Name]bool{
+	"RelativeColorimetric": true, "AbsoluteColorimetric": true, "Perceptual": true, "Saturation": true,
+}
+
+func (c *checker) checkIntent(o pdf.Object, l string) {
+	n, ok := c.resolve(o).(pdf.Name)
+	if !ok || !allowedIntents[n] {
+		c.fail("6.2.6-1", l, "rendering intent %s", pdf.Format(o))
+	}
+}
+
+// useExtGState applies an ExtGState dictionary and checks it (6.2.5,
+// 6.2.6, 6.2.10).
+func (s *contentScan) useExtGState(obj pdf.Object, gs *gstate) {
+	d := s.c.dict(obj)
+	if d == nil {
+		return
+	}
+	l := loc(obj, s.loc)
+	first := true
+	if r, ok := obj.(pdf.Ref); ok {
+		first = !s.c.checkedGS[r]
+		s.c.checkedGS[r] = true
+	}
+	if first {
+		if d.Has("TR") {
+			s.c.fail("6.2.5-1", l, "")
+		}
+		if d.Has("TR2") && s.c.name(d.Get("TR2")) != "Default" {
+			s.c.fail("6.2.5-2", l, "")
+		}
+		if d.Has("HTP") {
+			s.c.fail("6.2.5-3", l, "")
+		}
+		if ht := d.Get("HT"); ht != nil {
+			s.c.checkHalftone(ht, l)
+		}
+		if ri := d.Get("RI"); ri != nil {
+			s.c.checkIntent(ri, l)
+		}
+		switch bm := s.c.resolve(d.Get("BM")).(type) {
+		case pdf.Name:
+			if !allowedBlendModes[bm] {
+				s.c.fail("6.2.10-1", l, "blend mode %s", bm)
+			}
+		case pdf.Array:
+			for _, e := range bm {
+				if n := s.c.name(e); !allowedBlendModes[n] {
+					s.c.fail("6.2.10-1", l, "blend mode %s", pdf.Format(e))
+				}
+			}
+		}
+	}
+	if isTransparentGS(s.c, d) {
+		s.page.transparency = true
+	}
+	if sm := s.c.dict(d.Get("SMask")); sm != nil {
+		if g := sm.Get("G"); g != nil {
+			if st := s.c.stream(g); st != nil {
+				s.useForm(g, st, loc(g, l), 0)
+			}
+		}
+	}
+	// like veraPDF, the fill overprint flag is taken from op only
+	if v, ok := pdf.AsBool(s.c.resolve(d.Get("OP"))); ok {
+		gs.OP = v
+	}
+	if v, ok := pdf.AsBool(s.c.resolve(d.Get("op"))); ok {
+		gs.op = v
+	}
+	if v, ok := pdf.AsInt(s.c.resolve(d.Get("OPM"))); ok {
+		gs.opm = v
+	}
+	if f := s.c.array(d.Get("Font")); len(f) > 0 {
+		gs.font = s.c.useFont(f[0], l, s)
+	}
+}
+
+func isTransparentGS(c *checker, d pdf.Dict) bool {
+	if sm := d.Get("SMask"); sm != nil && c.name(sm) != "None" {
+		if _, isName := c.resolve(sm).(pdf.Name); !isName {
+			return true
+		}
+	}
+	for _, k := range []pdf.Name{"CA", "ca"} {
+		if v, ok := pdf.AsNumber(c.resolve(d.Get(k))); ok && v < 1 {
+			return true
+		}
+	}
+	switch bm := c.resolve(d.Get("BM")).(type) {
+	case pdf.Name:
+		return bm != "Normal" && bm != "Compatible"
+	case pdf.Array:
+		for _, e := range bm {
+			if n := c.name(e); n != "Normal" && n != "Compatible" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// checkHalftone checks a halftone dictionary or stream (6.2.5-4 to -6).
+func (c *checker) checkHalftone(ht pdf.Object, l string) {
+	if c.name(ht) == "Default" {
+		return
+	}
+	d := c.dict(ht)
+	if d == nil {
+		return
+	}
+	l = loc(ht, l)
+	var check func(d pdf.Dict, colorant string, depth int)
+	check = func(d pdf.Dict, colorant string, depth int) {
+		t, ok := pdf.AsInt(c.resolve(d.Get("HalftoneType")))
+		if !ok || (t != 1 && t != 5) {
+			c.fail("6.2.5-4", l, "HalftoneType %s", pdf.Format(d.Get("HalftoneType")))
+		}
+		if d.Has("HalftoneName") {
+			c.fail("6.2.5-5", l, "")
+		}
+		tf := d.Has("TransferFunction")
+		switch colorant {
+		case "Default":
+		case "", "Cyan", "Magenta", "Yellow", "Black":
+			if tf {
+				c.fail("6.2.5-6", l, "TransferFunction in the halftone for %q", colorant)
+			}
+		default:
+			if !tf {
+				c.fail("6.2.5-6", l, "missing TransferFunction in the halftone for %q", colorant)
+			}
+		}
+		if t == 5 && depth == 0 {
+			for _, k := range d.Keys() {
+				if k == "Type" || k == "HalftoneType" || k == "HalftoneName" {
+					continue
+				}
+				if sub := c.dict(d[k]); sub != nil {
+					check(sub, string(k), depth+1)
+				}
+			}
+		}
+	}
+	check(d, "", 0)
+}
+
+// checkPages checks all pages, their content, annotations and the
+// interactive form fields.
+func (c *checker) checkPages() {
+	for _, p := range c.doc.Pages() {
+		// the colour checks of nested streams depend on the Default colour
+		// spaces of the page, so they are scanned once per page
+		clear(c.scannedStreams)
+		clear(c.checkedImages)
+		clear(c.checkedPattern)
+		clear(c.checkedShading)
+		c.checkPage(p)
+	}
+	c.checkFields()
+}
+
+var boxKeys = []pdf.Name{"MediaBox", "CropBox", "BleedBox", "TrimBox", "ArtBox"}
+
+func (c *checker) checkPage(p *pdf.Page) {
+	l := p.Location()
+	for _, k := range boxKeys {
+		var box pdf.Array
+		switch k {
+		case "MediaBox":
+			box = p.MediaBox
+		case "CropBox":
+			box = p.CropBox
+		default:
+			box = c.array(p.Dict.Get(k))
+		}
+		if len(box) < 4 {
+			continue
+		}
+		var v [4]float64
+		for i := range 4 {
+			v[i], _ = pdf.AsNumber(c.resolve(box[i]))
+		}
+		w, h := abs(v[2]-v[0]), abs(v[3]-v[1])
+		if w < 3 || h < 3 || w > 14400 || h > 14400 {
+			c.fail("6.1.13-11", l, "%s %gx%g", k, w, h)
+		}
+	}
+	if p.Dict.Has("AA") {
+		c.fail("6.5.2-2", l, "")
+	}
+	if p.Dict.Has("PresSteps") {
+		c.fail("6.10-2", l, "")
+	}
+	ps := &pageState{}
+	// resources inherited from the page tree are not explicitly associated
+	// with the content stream (6.2.2-2, as tested by the veraPDF corpus)
+	s := &contentScan{c: c, res: p.Resources, ownResources: !p.InheritedResources, loc: l, page: ps}
+	if p.InheritedResources {
+		s.res, s.parents = nil, []pdf.Dict{p.Resources}
+	}
+	group := c.dict(p.Dict.Get("Group"))
+	if group != nil {
+		if cs := group.Get("CS"); cs != nil {
+			c.checkColorSpace(cs, s, l, 0)
+		}
+	}
+	s.scan(c.contentData(p.Dict.Get("Contents")))
+	c.checkAnnotations(p, s)
+	if ps.transparency && !c.hasOutputIntent && (group == nil || !group.Has("CS")) {
+		c.fail("6.2.10-2", l, "")
+	}
+}
+
+func abs(f float64) float64 {
+	if f < 0 {
+		return -f
+	}
+	return f
+}
