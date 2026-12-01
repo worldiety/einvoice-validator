@@ -1058,7 +1058,10 @@ func (l *loader) attrDecls(owner *schemaElem, kids []*schemaElem) ([]*attrUse, [
 		if wild == nil {
 			wild = g
 		} else {
-			wild = wild.intersect(g)
+			var ok bool
+			if wild, ok = wild.intersect(g); !ok {
+				l.fail(owner, "the intersection of the attribute wildcards is not expressible")
+			}
 		}
 	}
 	return uses, prohibited, wild
@@ -1409,7 +1412,10 @@ func (l *loader) extendAttrs(t *complexType, se *schemaElem, uses []*attrUse, wi
 	case t.attrWild == nil:
 		t.attrWild = wild
 	default:
-		t.attrWild = wild.union(t.attrWild)
+		var ok bool
+		if t.attrWild, ok = wild.union(t.attrWild); !ok {
+			l.fail(se, "the union of the attribute wildcards is not expressible")
+		}
 	}
 }
 

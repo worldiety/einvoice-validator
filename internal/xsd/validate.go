@@ -189,8 +189,10 @@ func (v *validator) textContent(n *dom.Node) (string, bool) {
 
 // simpleValue validates the value of an element with simple content.
 func (v *validator) simpleValue(n *dom.Node, t *simpleType, text string, d *elementDecl) {
-	if d != nil && d.vc.kind != vcNone && len(n.Children()) == 0 {
-		return // the default or fixed value applies and is valid
+	if d != nil && d.vc.kind != vcNone && text == "" {
+		// no character children (comments aside): the default or fixed
+		// value applies, and it was checked when the schema was loaded
+		return
 	}
 	val, err := t.validate(text, n)
 	if err != nil {

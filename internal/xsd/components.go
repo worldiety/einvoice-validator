@@ -1,6 +1,7 @@
 package xsd
 
 import (
+	"slices"
 	"strings"
 )
 
@@ -132,10 +133,10 @@ const (
 type nsMode uint8
 
 const (
-	nsAny   nsMode = iota // ##any
-	nsNot                 // not(ns) and not absent: ##other
-	nsSet                 // an explicit set; "" stands for absent (##local)
-	nsEmpty               // no namespace at all (empty intersection)
+	nsAny nsMode = iota // ##any
+	nsNot               // not(ns) and not absent: ##other
+	nsSet               // an explicit set; "" stands for absent (##local)
+
 )
 
 // wildcard is an element or attribute wildcard.
@@ -168,6 +169,9 @@ func (w *wildcard) String() string {
 	case nsNot:
 		return "##other{" + w.ns[0] + "}*"
 	case nsSet:
+		if len(w.ns) == 0 {
+			break
+		}
 		parts := make([]string, len(w.ns))
 		for i, n := range w.ns {
 			if n == "" {
@@ -182,90 +186,80 @@ func (w *wildcard) String() string {
 }
 
 // intersect returns the intersection of two attribute wildcards (XML
-// Schema 1.0 Part 1 3.10.6, Attribute Wildcard Intersection). The process
-// contents of w is kept.
-func (w *wildcard) intersect(o *wildcard) *wildcard {
-	res := &wildcard{process: w.process}
+// Schema 1.0 Second Edition, Part 1 3.10.6, Attribute Wildcard
+// Intersection), keeping the process contents of w. ok is false if the
+// intersection is not expressible.
+func (w *wildcard) intersect(o *wildcard) (res *wildcard, ok bool) {
+	res = &wildcard{process: w.process}
 	switch {
 	case w.mode == nsAny:
 		res.mode, res.ns = o.mode, o.ns
 	case o.mode == nsAny:
 		res.mode, res.ns = w.mode, w.ns
 	case w.mode == nsNot && o.mode == nsNot:
-		if w.ns[0] == o.ns[0] {
+		switch {
+		case w.ns[0] == o.ns[0], o.ns[0] == "":
 			res.mode, res.ns = nsNot, w.ns
-		} else {
-			res.mode, res.ns = nsSet, nil
-			// not(a) ∩ not(b) is not expressible in 1.0; libxml2 and the
-			// spec treat it as an error; keep the stricter of both.
-			res.mode, res.ns = nsNot, w.ns
+		case w.ns[0] == "":
+			res.mode, res.ns = nsNot, o.ns
+		default:
+			return nil, false // two negations of different names
 		}
 	default:
-		var set []string
-		cand := w
-		other := o
+		set, other := w, o
 		if w.mode != nsSet {
-			cand, other = o, w
+			set, other = o, w
 		}
-		for _, n := range cand.ns {
+		res.mode, res.ns = nsSet, []string{}
+		for _, n := range set.ns {
 			if other.allows(n) {
-				set = append(set, n)
+				res.ns = append(res.ns, n)
 			}
 		}
-		res.mode, res.ns = nsSet, set
-		if len(set) == 0 {
-			res.mode = nsEmpty
-		}
 	}
-	return res
+	return res, true
 }
 
 // union returns the union of two attribute wildcards (Attribute Wildcard
-// Union), keeping the process contents of w.
-func (w *wildcard) union(o *wildcard) *wildcard {
-	res := &wildcard{process: w.process}
+// Union), keeping the process contents of w. ok is false if the union is
+// not expressible.
+func (w *wildcard) union(o *wildcard) (res *wildcard, ok bool) {
+	res = &wildcard{process: w.process}
 	switch {
 	case w.mode == nsAny || o.mode == nsAny:
 		res.mode = nsAny
-	case w.mode == nsEmpty:
-		res.mode, res.ns = o.mode, o.ns
-	case o.mode == nsEmpty:
-		res.mode, res.ns = w.mode, w.ns
 	case w.mode == nsSet && o.mode == nsSet:
-		set := append([]string(nil), w.ns...)
+		res.mode, res.ns = nsSet, slices.Clone(w.ns)
 		for _, n := range o.ns {
-			if !o.containsNS(set, n) {
-				set = append(set, n)
+			if !slices.Contains(res.ns, n) {
+				res.ns = append(res.ns, n)
 			}
 		}
-		res.mode, res.ns = nsSet, set
 	case w.mode == nsNot && o.mode == nsNot:
 		if w.ns[0] == o.ns[0] {
 			res.mode, res.ns = nsNot, w.ns
 		} else {
-			res.mode = nsAny // not(a) ∪ not(b) = not(absent), approximated
+			res.mode, res.ns = nsNot, []string{""} // not(absent)
 		}
 	default:
 		not, set := w, o
 		if w.mode == nsSet {
 			not, set = o, w
 		}
-		if o.containsNS(set.ns, not.ns[0]) {
+		x := not.ns[0]
+		hasX, hasAbsent := slices.Contains(set.ns, x), slices.Contains(set.ns, "")
+		switch {
+		case x == "" && hasAbsent, hasX && hasAbsent:
 			res.mode = nsAny
-		} else {
+		case x == "", hasX:
+			res.mode, res.ns = nsNot, []string{""}
+		case hasAbsent:
+			return nil, false
+		default:
 			res.mode, res.ns = nsNot, not.ns
 		}
 	}
-	return res
-}
-
-func (*wildcard) containsNS(set []string, ns string) bool {
-	for _, n := range set {
-		if n == ns {
-			return true
-		}
-	}
-	return false
+	return res, true
 }
 
 // termKind is the kind of a particle's term.

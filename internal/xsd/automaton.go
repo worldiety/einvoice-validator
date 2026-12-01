@@ -331,7 +331,7 @@ func overlap(a, b cmPos) bool {
 	wa, wb := a.wild, b.wild
 	switch {
 	case wa.mode == nsAny || wb.mode == nsAny:
-		return wa.mode != nsEmpty && wb.mode != nsEmpty
+		return !(wa.mode == nsSet && len(wa.ns) == 0) && !(wb.mode == nsSet && len(wb.ns) == 0)
 	case wa.mode == nsSet:
 		for _, n := range wa.ns {
 			if wb.allows(n) {
