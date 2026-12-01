@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -29,23 +30,40 @@ type ruleSet struct {
 	name        string
 	schema      string
 	stylesheets []string
-	levels      map[string]report.Severity
+	// notices are stylesheets whose findings are information only.
+	notices []string
+	levels  map[string]report.Severity
 }
 
+// The CEN EN 16931 and XRechnung rules for CII of the KoSIT configuration.
+// Mustang ships the same CEN release.
+var (
+	cenCII       = "kosit/resources/cii/16b/xsl/EN16931-CII-validation.xsl"
+	xrechnungCII = "kosit/resources/xrechnung/" + rules.XRechnung + "/xsl/XRechnung-CII-validation.xsl"
+)
+
+// facturXRuleSets are the rules Mustang applies to the Factur-X profiles:
+// the schema and Schematron of the profile, for BASIC and EN 16931 also
+// the CEN rules and, as notices, the XRechnung rules.
 var facturXRuleSets = map[Profile]ruleSet{
-	ProfileMinimum:  facturX("MINIMUM", "MINIMUM", "MINIMUM"),
-	ProfileBasicWL:  facturX("BASIC WL", "BASIC-WL", "BASICWL"),
-	ProfileBasic:    facturX("BASIC", "BASIC", "BASIC"),
-	ProfileEN16931:  facturX("EN 16931", "EN16931", "EN16931"),
-	ProfileExtended: facturX("EXTENDED", "EXTENDED", "EXTENDED"),
+	ProfileMinimum:  facturX("MINIMUM", "MINIMUM", "MINIMUM", false),
+	ProfileBasicWL:  facturX("BASIC WL", "BASIC-WL", "BASICWL", false),
+	ProfileBasic:    facturX("BASIC", "BASIC", "BASIC", true),
+	ProfileEN16931:  facturX("EN 16931", "EN16931", "EN16931", true),
+	ProfileExtended: facturX("EXTENDED", "EXTENDED", "EXTENDED", false),
 }
 
-func facturX(name, dir, file string) ruleSet {
-	return ruleSet{
+func facturX(name, dir, file string, cen bool) ruleSet {
+	rs := ruleSet{
 		name:        "Factur-X " + rules.FacturX + " " + name,
 		schema:      "facturx/schema/ZF_250/" + dir + "/FACTUR-X_" + file + ".xsd",
 		stylesheets: []string{"facturx/xslt/ZF_250/FACTUR-X_" + dir + ".xslt"},
 	}
+	if cen {
+		rs.stylesheets = append(rs.stylesheets, cenCII)
+		rs.notices = []string{xrechnungCII}
+	}
+	return rs
 }
 
 // profileIDs maps specification identifiers (BT-24) to profiles.
@@ -147,42 +165,67 @@ func (v *Validator) validateXML(ctx context.Context, data []byte, r *Report, emb
 		r.Findings = append(r.Findings, findings...)
 	}
 	for _, path := range rs.stylesheets {
-		if err := ctx.Err(); err != nil {
+		if err := v.runStylesheet(ctx, doc, path, rs, false, r); err != nil {
 			return err
 		}
-		ss, err := stylesheet(path)
-		if err != nil {
-			return fmt.Errorf("einvoice: rule set %s: %w", path, err)
+	}
+	for _, path := range rs.notices {
+		if err := v.runStylesheet(ctx, doc, path, rs, true, r); err != nil {
+			return err
 		}
-		out, err := ss.Transform(doc, xslt.Options{Now: v.opts.Now})
-		if err != nil {
-			// the rules raised a dynamic error: the document cannot be assessed
-			f := Finding{Source: report.SourceSchematron, Severity: report.Error, RuleID: "SCHEMATRON-ERROR",
-				Message: "the business rules cannot be evaluated on this document: " + err.Error()}
-			var xe *xpath.Error
-			if errors.As(err, &xe) {
-				f.RuleID = "SCHEMATRON-" + xe.Code
-			}
-			r.add(f)
+	}
+	return nil
+}
+
+// runStylesheet applies a compiled Schematron and adds its failed
+// assertions; notice turns them into information, as Mustang reports the
+// XRechnung rules for other profiles. A finding that an earlier stylesheet
+// already reported for the same rule and location is not repeated.
+func (v *Validator) runStylesheet(ctx context.Context, doc *dom.Node, path string, rs *ruleSet, notice bool, r *Report) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	earlier := r.Findings[:len(r.Findings):len(r.Findings)]
+	ss, err := stylesheet(path)
+	if err != nil {
+		return fmt.Errorf("einvoice: rule set %s: %w", path, err)
+	}
+	out, err := ss.Transform(doc, xslt.Options{Now: v.opts.Now})
+	if err != nil {
+		// the rules raised a dynamic error: the document cannot be assessed
+		f := Finding{Source: report.SourceSchematron, Severity: report.Error, RuleID: "SCHEMATRON-ERROR",
+			Message: "the business rules cannot be evaluated on this document: " + err.Error()}
+		var xe *xpath.Error
+		if errors.As(err, &xe) {
+			f.RuleID = "SCHEMATRON-" + xe.Code
+		}
+		r.add(f)
+		return nil
+	}
+	for _, a := range svrl.Assertions(out) {
+		f := Finding{
+			Source:   report.SourceSchematron,
+			Severity: flagSeverity(a.Flag),
+			RuleID:   a.ID,
+			Message:  a.Text,
+			Location: a.Location,
+			Test:     a.Test,
+		}
+		if lvl, ok := rs.levels[a.ID]; ok {
+			f.Severity = lvl
+		}
+		if notice {
+			f.Severity = report.Information
+		}
+		if slices.ContainsFunc(earlier, func(g Finding) bool {
+			return g.Source == f.Source && g.RuleID == f.RuleID && g.Location == f.Location && g.Severity >= f.Severity
+		}) {
 			continue
 		}
-		for _, a := range svrl.Assertions(out) {
-			f := Finding{
-				Source:   report.SourceSchematron,
-				Severity: flagSeverity(a.Flag),
-				RuleID:   a.ID,
-				Message:  a.Text,
-				Location: a.Location,
-				Test:     a.Test,
-			}
-			if lvl, ok := rs.levels[a.ID]; ok {
-				f.Severity = lvl
-			}
-			if n := resolveLocation(doc, a.Location); n != nil {
-				f.Line, f.Column = n.Line(), n.Column()
-			}
-			r.add(f)
+		if n := resolveLocation(doc, a.Location); n != nil {
+			f.Line, f.Column = n.Line(), n.Column()
 		}
+		r.add(f)
 	}
 	return nil
 }
