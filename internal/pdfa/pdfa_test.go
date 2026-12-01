@@ -59,9 +59,15 @@ func TestBaseDocumentIsValid(t *testing.T) {
 	}
 }
 
-// TestTypstDocuments checks PDF/A-3b files written by typst 0.15.1
-// (typst compile --pdf-standard a-3b), which are designed to pass
-// veraPDF.
+// TestTypstDocuments checks PDF/A-3b files written by typst 0.15.1, which
+// are designed to pass veraPDF. They were created from the .typ files in
+// testdata (the images were generated with Go's image packages) with
+//
+//	typst compile --ignore-system-fonts --pdf-standard a-3b --creation-timestamp 1764590400 typst-<name>.typ typst-<name>-a3b.pdf
+//
+// and cover CFF (CIDFontType0) and TrueType (CIDFontType2) fonts with
+// CIDSets, ICC based colours, PNG images with soft masks, JPEG images,
+// transparency, shadings, link annotations and outlines.
 func TestTypstDocuments(t *testing.T) {
 	files, _ := filepath.Glob("testdata/typst-*.pdf")
 	if len(files) == 0 {
