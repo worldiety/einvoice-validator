@@ -6,6 +6,11 @@
 // The embedded invoice is searched under the names factur-x.xml,
 // zugferd-invoice.xml, ZUGFeRD-invoice.xml (ZUGFeRD 1.0), xrechnung.xml and
 // order-x.xml in the catalog's AF array and the EmbeddedFiles name tree.
+// Other attachments (supporting documents) are allowed; they are checked by
+// the PDF/A rules only (6.8: file specification, AFRelationship, AF array,
+// MIME type). Receivers such as Mustang look for the invoice by its exact
+// name in the EmbeddedFiles name tree, so a name in another letter case or
+// an invoice missing from the name tree is an error.
 //
 // Findings have the source [report.SourceFacturX] and these rule IDs:
 //
@@ -17,8 +22,8 @@
 //	FX-ATTACHMENT-05  warning  the embedded file has no /Params /ModDate, or it is not a valid date
 //	FX-ATTACHMENT-06  error    the embedded file stream is missing or cannot be decoded
 //	FX-ATTACHMENT-07  warning  more than one embedded invoice file
-//	FX-ATTACHMENT-08  warning  the file name differs from the specified name in letter case
-//	FX-ATTACHMENT-09  warning  the invoice is not listed in the EmbeddedFiles name tree
+//	FX-ATTACHMENT-08  error    the file name differs from the specified name in letter case
+//	FX-ATTACHMENT-09  error    the invoice is not listed in the EmbeddedFiles name tree
 //	FX-XMP-01         error    the catalog has no XMP metadata or it cannot be parsed
 //	FX-XMP-02         error    the XMP metadata has no Factur-X/ZUGFeRD properties
 //	FX-XMP-03         error    DocumentType is missing or invalid
@@ -201,6 +206,7 @@ func specKey(o pdf.Object) any {
 func (c *checker) findInvoice() {
 	cat := c.doc.Catalog()
 	var atts []*attachment
+	var otherXML []string // XML attachments with other names
 	byKey := map[any]*attachment{}
 	add := func(spec pdf.Object, treeName string, inAF bool) {
 		d, ok := c.doc.Resolve(spec).(pdf.Dict)
@@ -213,6 +219,9 @@ func (c *checker) findInvoice() {
 		}
 		if _, known := canonical(name); !known {
 			if _, known := canonical(treeName); !known {
+				if strings.HasSuffix(strings.ToLower(name), ".xml") && !slices.Contains(otherXML, name) {
+					otherXML = append(otherXML, name)
+				}
 				return
 			}
 			name = treeName
@@ -238,20 +247,30 @@ func (c *checker) findInvoice() {
 		}
 	}
 	if len(atts) == 0 {
-		c.add(report.Error, "FX-ATTACHMENT-01", "catalog", "the PDF has no embedded invoice (factur-x.xml, zugferd-invoice.xml, ZUGFeRD-invoice.xml, xrechnung.xml or order-x.xml)")
+		msg := "the PDF has no embedded invoice (factur-x.xml, zugferd-invoice.xml, ZUGFeRD-invoice.xml, xrechnung.xml or order-x.xml)"
+		switch len(otherXML) {
+		case 0:
+		case 1:
+			msg += "; the XML attachment " + otherXML[0] + " is probably misnamed"
+		default:
+			msg += "; the XML attachments " + strings.Join(otherXML, ", ") + " are probably misnamed"
+		}
+		c.add(report.Error, "FX-ATTACHMENT-01", "catalog", "%s", msg)
 		return
 	}
-	// prefer the attachment the XMP metadata names
-	slices.SortStableFunc(atts, func(a, b *attachment) int {
-		pa, pb := a.name == c.res.Metadata.DocumentFileName, b.name == c.res.Metadata.DocumentFileName
-		switch {
-		case pa && !pb:
-			return -1
-		case pb && !pa:
-			return 1
+	// prefer the attachment the XMP metadata names, then the one that is
+	// both in the AF array and in the name tree
+	rank := func(a *attachment) int {
+		r := 0
+		if a.name == c.res.Metadata.DocumentFileName {
+			r += 2
 		}
-		return 0
-	})
+		if a.inAF && a.inNames {
+			r++
+		}
+		return r
+	}
+	slices.SortStableFunc(atts, func(a, b *attachment) int { return rank(b) - rank(a) })
 	if len(atts) > 1 {
 		var names []string
 		for _, a := range atts {
@@ -265,13 +284,13 @@ func (c *checker) findInvoice() {
 	inv := &Invoice{FileName: a.name}
 	c.res.Invoice = inv
 	if canon, _ := canonical(a.name); canon != a.name {
-		c.add(report.Warning, "FX-ATTACHMENT-08", l, "the attachment is called %q instead of %q", a.name, canon)
+		c.add(report.Error, "FX-ATTACHMENT-08", l, "the attachment is called %q instead of %q; receivers look for the exact name", a.name, canon)
 	}
 	if !a.inAF {
 		c.add(report.Error, "FX-ATTACHMENT-02", l, "the file specification of %s is not referenced from the AF array of the document catalog", a.name)
 	}
 	if !a.inNames {
-		c.add(report.Warning, "FX-ATTACHMENT-09", l, "%s is not listed in the EmbeddedFiles name tree, PDF viewers may not show it", a.name)
+		c.add(report.Error, "FX-ATTACHMENT-09", l, "%s is not listed in the EmbeddedFiles name tree, where receivers and PDF viewers look for attachments", a.name)
 	}
 	if rel, ok := c.doc.Resolve(a.dict.Get("AFRelationship")).(pdf.Name); ok {
 		inv.AFRelationship = string(rel)
