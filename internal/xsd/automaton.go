@@ -28,6 +28,7 @@ type contentModel struct {
 	wildPos   []int32
 
 	counters []cmCounter
+	active   [][]int32  // per position, the counters of the particles containing it
 	start    []cmEdge   // transitions from the initial state, sorted by target
 	follow   [][]cmEdge // transitions from each position, sorted by target
 	final    []cmFinal  // whether the model may end at each position
@@ -91,6 +92,25 @@ type cmNode struct {
 // compileModel compiles a particle. It fails if the model violates Unique
 // Particle Attribution or Element Declarations Consistent.
 func compileModel(p *particle) (*contentModel, error) {
+	cm, err := buildModel(p)
+	if err != nil {
+		return nil, err
+	}
+	if cm.all {
+		return cm, nil
+	}
+	if err := cm.checkUPA(); err != nil {
+		return nil, err
+	}
+	if err := cm.checkEDC(); err != nil {
+		return nil, err
+	}
+	return cm, nil
+}
+
+// buildModel compiles a particle without the schema constraints on
+// content models; the automaton is correct for any particle.
+func buildModel(p *particle) (*contentModel, error) {
 	cm := &contentModel{byName: map[qname][]int32{}}
 	if p.kind == termAll {
 		cm.all = true
@@ -112,6 +132,10 @@ func compileModel(p *particle) (*contentModel, error) {
 	slices.SortFunc(leaves, func(a, b *cmNode) int { return int(a.pos - b.pos) })
 	cm.follow = make([][]cmEdge, len(cm.positions))
 	cm.final = make([]cmFinal, len(cm.positions))
+	cm.active = make([][]int32, len(cm.positions))
+	for i, leaf := range leaves {
+		cm.active[i] = pathCounters(leaf, nil, false)
+	}
 	cm.edges(root, leaves)
 	for _, q := range root.first {
 		cm.start = append(cm.start, cmEdge{to: q, iter: -1, enters: pathCounters(leaves[q], nil, false)})
@@ -123,12 +147,6 @@ func compileModel(p *particle) (*contentModel, error) {
 	cm.start = sortEdges(cm.start)
 	for i := range cm.follow {
 		cm.follow[i] = sortEdges(cm.follow[i])
-	}
-	if err := cm.checkUPA(); err != nil {
-		return nil, err
-	}
-	if err := cm.checkEDC(); err != nil {
-		return nil, err
 	}
 	return cm, nil
 }
@@ -380,15 +398,21 @@ type cmConfig struct {
 	ctr []int32
 }
 
-// maxConfigs bounds the configuration set; it is only reached by
-// pathological nestings of counted particles.
-const maxConfigs = 1024
+// maxConfigs bounds the configuration set. Under Unique Particle
+// Attribution all configurations share one position and differ in counter
+// values only; the set exceeds a few entries only for nestings of counted
+// particles such as (a{1,50}){1,50}, whose configurations are bounded by
+// the product of the counter ranges. Beyond the bound, configurations are
+// dropped, which may reject a valid sequence of such a model.
+const maxConfigs = 1 << 16
 
 // matcher runs a content model over the children of one element.
 type matcher struct {
 	cm   *contentModel
 	cur  []cmConfig
 	next []cmConfig
+	set  map[string]struct{} // deduplicates large configuration sets
+	key  []byte
 	seen []bool
 	nall int
 }
@@ -428,16 +452,22 @@ func (m *matcher) guard(c cmConfig, e *cmEdge) bool {
 	return true
 }
 
+// apply returns the configuration after an edge. Only the counters of the
+// particles containing the new position are kept, so that configurations
+// differing in counters that no longer matter are merged.
 func (m *matcher) apply(c cmConfig, e *cmEdge) cmConfig {
 	nc := cmConfig{pos: e.to}
 	if c.ctr == nil {
 		return nc
 	}
-	nc.ctr = slices.Clone(c.ctr)
+	nc.ctr = make([]int32, len(c.ctr))
+	for _, x := range m.cm.active[e.to] {
+		nc.ctr[x] = c.ctr[x]
+	}
 	if e.iter >= 0 {
 		k := m.cm.counters[e.iter]
 		if k.max != unbounded || int(nc.ctr[e.iter]) < k.min {
-			nc.ctr[e.iter]++
+			nc.ctr[e.iter]++ // saturates at min for unbounded maxima
 		}
 	}
 	for _, x := range e.enters {
@@ -447,14 +477,38 @@ func (m *matcher) apply(c cmConfig, e *cmEdge) cmConfig {
 }
 
 func (m *matcher) addNext(c cmConfig) {
-	for _, o := range m.next {
-		if o.pos == c.pos && slices.Equal(o.ctr, c.ctr) {
+	if len(m.next) < 8 {
+		for _, o := range m.next {
+			if o.pos == c.pos && slices.Equal(o.ctr, c.ctr) {
+				return
+			}
+		}
+	} else {
+		if m.set == nil {
+			m.set = map[string]struct{}{}
+		}
+		if len(m.set) == 0 {
+			for _, o := range m.next {
+				m.set[string(m.encode(o))] = struct{}{}
+			}
+		}
+		k := m.encode(c)
+		if _, dup := m.set[string(k)]; dup {
 			return
 		}
+		m.set[string(k)] = struct{}{}
 	}
 	if len(m.next) < maxConfigs {
 		m.next = append(m.next, c)
 	}
+}
+
+func (m *matcher) encode(c cmConfig) []byte {
+	m.key = m.key[:0]
+	for _, v := range append([]int32{c.pos}, c.ctr...) {
+		m.key = append(m.key, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
+	}
+	return m.key
 }
 
 // step consumes an element and returns the matched position.
@@ -472,40 +526,36 @@ func (m *matcher) step(q qname) (int32, bool) {
 	}
 	matched := int32(-1)
 	m.next = m.next[:0]
-	try := func(x int32) {
-		for _, c := range m.cur {
-			es := m.edgesFrom(c.pos)
-			i := sort.Search(len(es), func(i int) bool { return es[i].to >= x })
-			for ; i < len(es) && es[i].to == x; i++ {
-				if m.guard(c, &es[i]) {
-					m.addNext(m.apply(c, &es[i]))
-					if matched < 0 {
-						matched = x
-					}
-				}
-			}
-		}
-	}
+	clear(m.set)
 	for _, x := range cm.byName[q] {
-		try(x)
+		m.try(x, &matched)
 	}
 	for _, x := range cm.wildPos {
 		if cm.positions[x].wild.allows(q.ns) {
-			try(x)
+			m.try(x, &matched)
 		}
 	}
 	if matched < 0 {
 		return -1, false
 	}
-	// keep only the configurations of the attributed particle
-	keep := m.next[:0]
-	for _, c := range m.next {
-		if c.pos == matched {
-			keep = append(keep, c)
+	m.cur, m.next = m.next, m.cur[:0]
+	return matched, true
+}
+
+// try follows the edges to position x from every configuration.
+func (m *matcher) try(x int32, matched *int32) {
+	for _, c := range m.cur {
+		es := m.edgesFrom(c.pos)
+		i, _ := slices.BinarySearchFunc(es, x, func(e cmEdge, x int32) int { return int(e.to - x) })
+		for ; i < len(es) && es[i].to == x; i++ {
+			if m.guard(c, &es[i]) {
+				m.addNext(m.apply(c, &es[i]))
+				if *matched < 0 {
+					*matched = x
+				}
+			}
 		}
 	}
-	m.cur, m.next = keep, m.cur[:0]
-	return matched, true
 }
 
 // accepting reports whether the children seen so far complete the model.
