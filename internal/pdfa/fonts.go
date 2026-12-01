@@ -43,7 +43,8 @@ var standard14 = map[string]bool{
 }
 
 // predefinedCMaps lists the CMaps of ISO 32000-1, Table 118, with the
-// character collection they use (registry Adobe; ordering and
+// character collection veraPDF assigns to them for ISO 32000-1 based
+// flavours (CharacterCollections; registry Adobe, ordering and
 // supplement).
 var predefinedCMaps = map[string]struct {
 	ordering   string
@@ -53,7 +54,7 @@ var predefinedCMaps = map[string]struct {
 	"GB-EUC-H": {"GB1", 0}, "GB-EUC-V": {"GB1", 0}, "GBpc-EUC-H": {"GB1", 0}, "GBpc-EUC-V": {"GB1", 0},
 	"GBK-EUC-H": {"GB1", 2}, "GBK-EUC-V": {"GB1", 2}, "GBKp-EUC-H": {"GB1", 2}, "GBKp-EUC-V": {"GB1", 2},
 	"GBK2K-H": {"GB1", 4}, "GBK2K-V": {"GB1", 4}, "UniGB-UCS2-H": {"GB1", 4}, "UniGB-UCS2-V": {"GB1", 4},
-	"UniGB-UTF16-H": {"GB1", 5}, "UniGB-UTF16-V": {"GB1", 5},
+	"UniGB-UTF16-H": {"GB1", 4}, "UniGB-UTF16-V": {"GB1", 4},
 	"B5pc-H": {"CNS1", 0}, "B5pc-V": {"CNS1", 0}, "HKscs-B5-H": {"CNS1", 3}, "HKscs-B5-V": {"CNS1", 3},
 	"ETen-B5-H": {"CNS1", 0}, "ETen-B5-V": {"CNS1", 0}, "ETenms-B5-H": {"CNS1", 0}, "ETenms-B5-V": {"CNS1", 0},
 	"CNS-EUC-H": {"CNS1", 0}, "CNS-EUC-V": {"CNS1", 0}, "UniCNS-UCS2-H": {"CNS1", 3}, "UniCNS-UCS2-V": {"CNS1", 3},
@@ -63,7 +64,7 @@ var predefinedCMaps = map[string]struct {
 	"Add-RKSJ-H": {"Japan1", 1}, "Add-RKSJ-V": {"Japan1", 1}, "EUC-H": {"Japan1", 1}, "EUC-V": {"Japan1", 1},
 	"Ext-RKSJ-H": {"Japan1", 2}, "Ext-RKSJ-V": {"Japan1", 2}, "H": {"Japan1", 1}, "V": {"Japan1", 1},
 	"UniJIS-UCS2-H": {"Japan1", 4}, "UniJIS-UCS2-V": {"Japan1", 4}, "UniJIS-UCS2-HW-H": {"Japan1", 4},
-	"UniJIS-UCS2-HW-V": {"Japan1", 4}, "UniJIS-UTF16-H": {"Japan1", 6}, "UniJIS-UTF16-V": {"Japan1", 6},
+	"UniJIS-UCS2-HW-V": {"Japan1", 4}, "UniJIS-UTF16-H": {"Japan1", 5}, "UniJIS-UTF16-V": {"Japan1", 5},
 	"KSC-EUC-H": {"Korea1", 0}, "KSC-EUC-V": {"Korea1", 0}, "KSCms-UHC-H": {"Korea1", 1}, "KSCms-UHC-V": {"Korea1", 1},
 	"KSCms-UHC-HW-H": {"Korea1", 1}, "KSCms-UHC-HW-V": {"Korea1", 1}, "KSCpc-EUC-H": {"Korea1", 0},
 	"UniKS-UCS2-H": {"Korea1", 1}, "UniKS-UCS2-V": {"Korea1", 1}, "UniKS-UTF16-H": {"Korea1", 2}, "UniKS-UTF16-V": {"Korea1", 2},
@@ -321,32 +322,60 @@ func (c *checker) checkType0(f *fontInfo, depth int) {
 			}
 		}
 	}
-	if cmapName == "Identity-H" || cmapName == "Identity-V" || f.cidFont == nil {
+	// GFPDType0Font: the registry and ordering strings must be present
+	// and equal, a missing Supplement counts as 0
+	if cmapName == "Identity-H" || cmapName == "Identity-V" {
 		return
 	}
-	cidSI := c.dict(f.cidFont.dict.Get("CIDSystemInfo"))
-	var reg, ord string
-	var sup int64 = -1
-	if cmapSI != nil {
-		reg = textOf(c.resolve(cmapSI.Get("Registry")))
-		ord = textOf(c.resolve(cmapSI.Get("Ordering")))
-		sup, _ = pdf.AsInt(c.resolve(cmapSI.Get("Supplement")))
-	} else if p, ok := predefinedCMaps[cmapName]; ok {
-		reg, ord, sup = "Adobe", p.ordering, p.supplement
+	var cidSI pdf.Dict
+	if f.cidFont != nil {
+		cidSI = c.dict(f.cidFont.dict.Get("CIDSystemInfo"))
 	}
-	creg := textOf(c.resolve(cidSI.Get("Registry")))
-	cord := textOf(c.resolve(cidSI.Get("Ordering")))
-	csup, ok := pdf.AsInt(c.resolve(cidSI.Get("Supplement")))
-	if reg == "" || creg != reg || cord != ord || !ok || sup < 0 || csup > sup {
+	var reg, ord string
+	var regOK, ordOK bool
+	var sup int64
+	switch {
+	case cmapSI != nil:
+		reg, regOK = c.cosString(cmapSI.Get("Registry"))
+		ord, ordOK = c.cosString(cmapSI.Get("Ordering"))
+		sup = c.cosInt(cmapSI.Get("Supplement"))
+	case isName(c.resolve(encObj)):
+		if p, ok := predefinedCMaps[cmapName]; ok {
+			reg, ord, sup, regOK, ordOK = "Adobe", p.ordering, p.supplement, true, true
+		}
+	}
+	var creg, cord string
+	var cregOK, cordOK bool
+	var csup int64
+	if cidSI != nil {
+		creg, cregOK = c.cosString(cidSI.Get("Registry"))
+		cord, cordOK = c.cosString(cidSI.Get("Ordering"))
+		csup = c.cosInt(cidSI.Get("Supplement"))
+	}
+	if !cordOK || !ordOK || cord != ord || !cregOK || !regOK || creg != reg || csup > sup {
 		c.fail("6.2.11.3.1-1", f.loc, "CIDFont %s-%s-%d, CMap %s-%s-%d", creg, cord, csup, reg, ord, sup)
 	}
 }
 
-func textOf(o pdf.Object) string {
-	if s, ok := o.(pdf.String); ok {
-		return s.Text()
+func isName(o pdf.Object) bool { _, ok := o.(pdf.Name); return ok }
+
+// cosString mirrors COSObject.getString of veraPDF for string values:
+// strings and names have a string value.
+func (c *checker) cosString(o pdf.Object) (string, bool) {
+	switch v := c.resolve(o).(type) {
+	case pdf.String:
+		return v.Text(), true
+	case pdf.Name:
+		return string(v), true
 	}
-	return ""
+	return "", false
+}
+
+// cosInt mirrors COSObject.getInteger of veraPDF, with 0 for missing or
+// non-numeric values.
+func (c *checker) cosInt(o pdf.Object) int64 {
+	n, _ := pdf.AsNumber(c.resolve(o))
+	return int64(n)
 }
 
 // scanType3 scans the glyph procedures of a Type 3 font.

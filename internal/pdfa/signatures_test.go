@@ -34,7 +34,9 @@ func signedDoc(contents []byte, mod func(d *pdftest.Doc, sig int), br func(data 
 	return bytes.Replace(data, []byte("[0 0000000000 0000000000 0000000000]"), []byte(br(data, a, b)), 1)
 }
 
-func toEnd(data []byte, a, b int) string { return fmt.Sprintf("[0 %010d %010d %010d]", a, b, len(data)-b) }
+func toEnd(data []byte, a, b int) string {
+	return fmt.Sprintf("[0 %010d %010d %010d]", a, b, len(data)-b)
+}
 
 var startXRefRE = regexp.MustCompile(`startxref\s+(\d+)`)
 
