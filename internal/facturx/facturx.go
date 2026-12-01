@@ -23,9 +23,10 @@
 //	FX-XMP-02         error    the XMP metadata has no Factur-X/ZUGFeRD properties
 //	FX-XMP-03         error    DocumentType is missing or invalid
 //	FX-XMP-04         error    DocumentFileName is missing or differs from the attachment name
-//	FX-XMP-05         error    Version is missing or invalid
+//	FX-XMP-05         error    Version is missing or invalid (XRECHNUNG may state the XRechnung version, e.g. 3.0)
 //	FX-XMP-06         error    ConformanceLevel is missing or invalid
 //	FX-XMP-07         error    no PDF/A extension schema describes the Factur-X/ZUGFeRD properties
+//	FX-XMP-08         warning  the ConformanceLevel XRECHNUNG is used without the DocumentFileName xrechnung.xml
 //	FX-XML-01         error    the embedded invoice is not well-formed XML
 //	FX-XML-02         error    the root element does not fit the attachment (CII invoice, ZUGFeRD 1.0 or Order-X)
 //	FX-PROFILE-01     warning  the XMP ConformanceLevel does not match the guideline ID of the XML
@@ -384,6 +385,10 @@ var profiles = map[string]profile{
 	},
 }
 
+// xrechnungVersions are the Version values of the XRECHNUNG conformance
+// level that state the XRechnung version (as accepted by Mustang).
+var xrechnungVersions = []string{"1.2", "2.0", "2.1", "2.2", "2.3", "3.0"}
+
 var namespaceOrder = []string{NamespaceFacturX, NamespaceZUGFeRD2, NamespaceZUGFeRD1, NamespaceOrderX}
 
 var fxProperties = []string{"DocumentType", "DocumentFileName", "Version", "ConformanceLevel"}
@@ -454,6 +459,8 @@ func (c *checker) checkMetadata() {
 	switch {
 	case !okVersion:
 		c.add(report.Error, "FX-XMP-05", l, "the XMP metadata has no %s Version", prof.name)
+	case md.ConformanceLevel == "XRECHNUNG" && slices.Contains(xrechnungVersions, md.Version):
+		// the XRechnung profile states the XRechnung version, as Mustang accepts
 	case !slices.Contains(prof.versions, md.Version):
 		c.add(report.Error, "FX-XMP-05", l, "the Version %q is invalid, expected %s", md.Version, strings.Join(prof.versions, " or "))
 	}
@@ -464,7 +471,9 @@ func (c *checker) checkMetadata() {
 		c.add(report.Error, "FX-XMP-06", l, "the ConformanceLevel %q is invalid, expected one of %s", md.ConformanceLevel, strings.Join(prof.levels, ", "))
 	}
 	if okLevel && md.ConformanceLevel == "XRECHNUNG" && okName && md.DocumentFileName != "xrechnung.xml" {
-		c.add(report.Error, "FX-XMP-04", l, "the ConformanceLevel XRECHNUNG requires the DocumentFileName xrechnung.xml, found %q", md.DocumentFileName)
+		// ZUGFeRD names the XRechnung attachment xrechnung.xml; Mustang
+		// accepts factur-x.xml as well, so this is only a warning.
+		c.add(report.Warning, "FX-XMP-08", l, "the ConformanceLevel XRECHNUNG should use the DocumentFileName xrechnung.xml, found %q", md.DocumentFileName)
 	}
 	declared, ok := x.ExtensionProperties(ns)
 	if !ok {
