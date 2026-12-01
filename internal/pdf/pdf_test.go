@@ -307,6 +307,46 @@ func TestFilters(t *testing.T) {
 	}
 }
 
+func TestLZWEarlyChange(t *testing.T) {
+	// the example of ISO 32000-1, 7.4.4.2
+	f := simpleFile()
+	n := f.AddStream("<</Filter /LZWDecode>>", []byte{0x80, 0x0B, 0x60, 0x50, 0x22, 0x0C, 0x0C, 0x85, 0x01})
+	d := open(t, f.Bytes())
+	ind, _ := d.Indirect(n)
+	got, err := d.Decode(ind.Object.(*pdf.Stream))
+	if err != nil || string(got) != "-----A---B" {
+		t.Errorf("%q %v", got, err)
+	}
+}
+
+func TestHybridFile(t *testing.T) {
+	// object 4 is only listed in the cross-reference stream referenced by
+	// XRefStm; the classic table marks it free
+	var b bytes.Buffer
+	b.WriteString("%PDF-1.7\n%\xE2\xE3\xCF\xD3\n")
+	o1 := b.Len()
+	b.WriteString("1 0 obj\n<</Type /Catalog /Pages 2 0 R /X 4 0 R>>\nendobj\n")
+	o2 := b.Len()
+	b.WriteString("2 0 obj\n<</Type /Pages /Kids [] /Count 0>>\nendobj\n")
+	o4 := b.Len()
+	b.WriteString("4 0 obj\n(hybrid)\nendobj\n")
+	o5 := b.Len()
+	xs := []byte{1, byte(o4 >> 8), byte(o4), 0}
+	fmt.Fprintf(&b, "5 0 obj\n<</Type /XRef /Size 6 /Index [4 1] /W [1 2 1] /Length %d>>\nstream\n", len(xs))
+	b.Write(xs)
+	b.WriteString("\nendstream\nendobj\n")
+	x := b.Len()
+	fmt.Fprintf(&b, "xref\n0 6\n0000000000 65535 f\r\n%010d 00000 n\r\n%010d 00000 n\r\n0000000000 65535 f\r\n0000000000 00001 f\r\n%010d 00000 n\r\n", o1, o2, o5)
+	fmt.Fprintf(&b, "trailer\n<</Size 6 /Root 1 0 R /XRefStm %d>>\nstartxref\n%d\n%%%%EOF\n", o5, x)
+	d := open(t, b.Bytes())
+	if d.Reconstructed() {
+		t.Fatalf("reconstructed: %v", d.Findings())
+	}
+	if s, _ := d.Resolve(d.Catalog()["X"]).(pdf.String); string(s.Value) != "hybrid" {
+		t.Errorf("object 4: %v", pdf.Format(d.Resolve(d.Catalog()["X"])))
+	}
+}
+
 func TestStreamLimit(t *testing.T) {
 	f := simpleFile()
 	n := f.AddFlateStream("<<>>", bytes.Repeat([]byte("a"), 1<<20))

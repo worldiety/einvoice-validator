@@ -17,7 +17,7 @@ import (
 
 // The typst fixtures were created with typst 0.15.1:
 //
-//	typst compile --pdf-standard a-3b --creation-timestamp 1764590400 typst-facturx.typ typst-facturx-a3b.pdf
+//	typst compile --ignore-system-fonts --pdf-standard a-3b --creation-timestamp 1764590400 typst-facturx.typ typst-facturx-a3b.pdf
 //
 // typst cannot write custom XMP properties, so typst-facturx-xmp.pdf adds
 // the Factur-X XMP properties and their extension schema in an
