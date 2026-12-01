@@ -19,9 +19,11 @@ var knownOperators = map[string]bool{
 	"W*": true, "y": true, "'": true, "\"": true,
 }
 
-// gstate is the part of the graphics state the checks track. Colour
-// spaces are checked when they are used for painting (like veraPDF does),
-// not when they are set.
+// gstate is the part of the graphics state the checks track. Like
+// veraPDF, colour spaces are checked when they are set by a colour
+// operator and when they are used by a painting operator (including the
+// initial DeviceGray); overprinting (6.2.4.2-2) is only checked when
+// painting.
 type gstate struct {
 	// fill and stroke are the current colour space objects (a name or an
 	// array); nil means the initial DeviceGray.
@@ -38,6 +40,9 @@ func newGState() *gstate {
 
 // paint checks the colour spaces used by a painting operation.
 func (s *contentScan) paint(gs *gstate, fill, stroke bool) {
+	if s.noColor {
+		return
+	}
 	if fill {
 		if cs := s.c.checkColorSpace(gs.fill, s, s.loc, 0); cs != nil && gs.op && gs.opm == 1 && cs.isICCCMYK() {
 			s.c.fail("6.2.4.2-2", s.loc, "ICCBased CMYK fill colour with overprinting and OPM 1")
@@ -66,6 +71,16 @@ type contentScan struct {
 	page *pageState
 	// qBase is the q nesting level of the enclosing stream.
 	qBase int
+	// noColor marks streams whose colour operators are ignored: glyph
+	// procedures starting with d1 and uncoloured tiling patterns.
+	noColor bool
+}
+
+// setColor checks a colour space set by a colour operator.
+func (s *contentScan) setColor(cs pdf.Object) {
+	if !s.noColor {
+		s.c.checkColorSpace(cs, s, s.loc, 0)
+	}
 }
 
 // pageState collects facts over all content of a page.
@@ -161,18 +176,12 @@ func (s *contentScan) scan(data []byte) {
 				gs = stack[len(stack)-1]
 				stack = stack[:len(stack)-1]
 			}
-		case "g":
-			gs.fill = pdf.Name("DeviceGray")
-		case "G":
-			gs.stroke = pdf.Name("DeviceGray")
-		case "rg":
-			gs.fill = pdf.Name("DeviceRGB")
-		case "RG":
-			gs.stroke = pdf.Name("DeviceRGB")
-		case "k":
-			gs.fill = pdf.Name("DeviceCMYK")
-		case "K":
-			gs.stroke = pdf.Name("DeviceCMYK")
+		case "g", "rg", "k":
+			gs.fill = deviceOps[op.Operator]
+			s.setColor(gs.fill)
+		case "G", "RG", "K":
+			gs.stroke = deviceOps[op.Operator]
+			s.setColor(gs.stroke)
 		case "cs", "CS":
 			if len(args) < 1 {
 				continue
@@ -189,16 +198,23 @@ func (s *contentScan) scan(data []byte) {
 			} else {
 				gs.stroke = csObj
 			}
+			s.setColor(csObj)
 		case "sc", "SC", "scn", "SCN":
 			cur := gs.fill
 			if op.Operator == "SC" || op.Operator == "SCN" {
 				cur = gs.stroke
+			}
+			if op.Operator == "scn" || op.Operator == "SCN" {
+				s.setColor(cur)
 			}
 			if s.c.csFamily(cur) == "Pattern" && len(args) > 0 {
 				if n, ok := args[len(args)-1].(pdf.Name); ok {
 					s.usePattern(s.resource("Pattern", n), gs)
 				}
 			}
+		case "d1":
+			// uncoloured glyph: colour operators are ignored
+			s.noColor = true
 		case "f", "F", "f*":
 			s.paint(gs, true, false)
 		case "S", "s":
@@ -272,13 +288,22 @@ func (s *contentScan) scan(data []byte) {
 	}
 }
 
+var deviceOps = map[string]pdf.Object{
+	"g": pdf.Name("DeviceGray"), "G": pdf.Name("DeviceGray"),
+	"rg": pdf.Name("DeviceRGB"), "RG": pdf.Name("DeviceRGB"),
+	"k": pdf.Name("DeviceCMYK"), "K": pdf.Name("DeviceCMYK"),
+}
+
 // showText checks the colours and glyphs shown with the current font.
 func (s *contentScan) showText(gs *gstate, str pdf.Object) {
 	st, ok := str.(pdf.String)
 	if !ok {
 		return
 	}
-	s.paint(gs, true, true)
+	// text rendering modes: 0 fill, 1 stroke, 2 both, 3 neither, 4-7 the
+	// same with clipping
+	mode := gs.tr
+	s.paint(gs, mode == 0 || mode == 2 || mode == 4 || mode == 6, mode == 1 || mode == 2 || mode == 5 || mode == 6)
 	if gs.font == nil {
 		return
 	}
@@ -292,7 +317,7 @@ func (s *contentScan) child(res pdf.Dict, own bool, l string, qBase int) *conten
 	if !own {
 		res = nil
 	}
-	return &contentScan{c: s.c, res: res, parents: parents, ownResources: own, loc: l, depth: s.depth + 1, page: s.page, qBase: qBase}
+	return &contentScan{c: s.c, res: res, parents: parents, ownResources: own, loc: l, depth: s.depth + 1, page: s.page, qBase: qBase, noColor: s.noColor}
 }
 
 func (s *contentScan) useXObject(obj pdf.Object, gs *gstate, qLevel int) {
@@ -365,6 +390,9 @@ func (s *contentScan) usePattern(obj pdf.Object, gs *gstate) {
 		}
 		resObj := d.Get("Resources")
 		child := s.child(s.c.dict(resObj), resObj != nil, l, 0)
+		if paintType, _ := pdf.AsInt(s.c.resolve(d.Get("PaintType"))); paintType == 2 {
+			child.noColor = true
+		}
 		child.scan(s.c.contentData(obj))
 	case 2:
 		s.useShading(d.Get("Shading"), gs)

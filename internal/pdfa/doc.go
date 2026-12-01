@@ -16,11 +16,13 @@
 // veraPDF itself.
 //
 // Where veraPDF's semantics are not obvious from the profile, the checks
-// follow veraPDF's behaviour as documented in its corpus, notably:
-// colour spaces are checked when they are used for painting (including
-// the initial DeviceGray), resources inherited from the page tree count
-// as not explicitly associated (6.2.2-2), and the fill overprint flag is
-// taken from the op entry only (6.2.4.2-2).
+// follow veraPDF's behaviour as documented in its corpus and sources,
+// notably: colour spaces are checked when a colour operator sets them and
+// when a painting operator uses them (including the initial DeviceGray,
+// and for text according to the rendering mode), resources inherited
+// from the page tree count as not explicitly associated (6.2.2-2), and
+// overprinting is checked at painting time with the fill flag taken from
+// the op entry only (6.2.4.2-2).
 //
 // Besides the PDF/A rules, the package reports differences between the
 // document information dictionary and the XMP metadata as warnings with
