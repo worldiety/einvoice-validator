@@ -24,6 +24,17 @@
 // overprinting is checked at painting time with the fill flag taken from
 // the op entry only (6.2.4.2-2).
 //
+// XMP packets are parsed like veraPDF's fork of the Adobe XMP toolkit
+// (6.6.2.1-4): XML as the JDK's Xerces reads it (namespace aware, DOCTYPE
+// disallowed, CDATA sections as nodes of their own), with the toolkit's
+// retry on Latin-1 repaired input with control characters replaced, and
+// RDF as ParseRDF reads it, without normalization. Value types (6.6.2.3.1-2)
+// follow veraPDF's validators, which do not check closed choices; dates
+// are what the toolkit's ISO8601Converter parses and XPath values must
+// compile as XPath 1.0 expressions. veraPDF checks the catalog's metadata
+// object and the metadata objects that other dictionaries refer to; a
+// metadata stream needs Type Metadata and Subtype XML to count.
+//
 // Besides the PDF/A rules, the package reports differences between the
 // document information dictionary and the XMP metadata as warnings with
 // the rule ID [RuleInfoXMP]; ISO 19005-3 does not require this

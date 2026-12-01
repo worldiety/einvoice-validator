@@ -3,13 +3,14 @@ package pdfa
 import (
 	"maps"
 	"regexp"
-	"strconv"
 	"strings"
 )
 
-// The XMP value type system follows the predefined schemas of the XMP
-// Specification 2005 as used by veraPDF for PDF/A-2 and PDF/A-3 (without
-// the optional check of closed choice values).
+// The XMP value types follow veraPDF's org.verapdf.model.tools.xmp
+// package for PDF/A-2 and PDF/A-3. veraPDF builds its XMP packages without
+// the check of closed choice values (GFPDMetadata creates them with
+// isClosedChoiceCheck false), so closed choices are validated as their
+// base types (Text, Integer, ...).
 
 // Namespaces of predefined schemas and structured value types.
 const (
@@ -34,31 +35,63 @@ const (
 )
 
 // typeValidator checks that a node matches a value type.
-type typeValidator func(n *xmpNode, tc *typeContainer) bool
+type typeValidator func(n *xmpNode) bool
 
-// typeContainer maps simplified type names to validators.
+// typeContainer mirrors veraPDF's ValidatorsContainer: simplified type
+// names mapped to validators. Structured validators keep the container
+// they were registered in, and arrays validate their items with the
+// container that created the array validators (arrayOwner), as in Java
+// where copies of a container share these validator objects.
 type typeContainer struct {
 	validators map[string]typeValidator
+	arrayOwner *typeContainer
 }
 
+// newTypeContainer returns a container with the simple types of veraPDF's
+// ValidatorsContainer constructor.
+func newTypeContainer() *typeContainer {
+	tc := &typeContainer{validators: map[string]typeValidator{
+		"date":     isXMPDateNode,
+		"lang alt": isLangAlt,
+		"uri":      (*xmpNode).isSimple,
+		"url":      (*xmpNode).isSimple,
+		"xpath":    func(n *xmpNode) bool { return n.isSimple() && isXPath1(n.value) },
+	}}
+	tc.arrayOwner = tc
+	for name, re := range map[string]string{
+		"boolean":        `^True$|^False$`,
+		"integer":        `^[+-]?\d+$`,
+		"real":           `^[+-]?\d+\.?\d*|[+-]?\d*\.?\d+$`,
+		"mimetype":       `^[-\w+\.]+/[-\w+\.]+$`,
+		"propername":     ``,
+		"text":           ``,
+		"agentname":      ``,
+		"rational":       ``,
+		"renditionclass": ``,
+	} {
+		tc.validators[name] = simpleRE(re)
+	}
+	return tc
+}
+
+// clone mirrors the copy constructor of ValidatorsContainer.
 func (tc *typeContainer) clone() *typeContainer {
-	return &typeContainer{validators: maps.Clone(tc.validators)}
+	return &typeContainer{validators: maps.Clone(tc.validators), arrayOwner: tc.arrayOwner}
 }
 
 // simpleRE validates simple values matching re as a whole (like Java's
-// Matcher.matches).
+// Matcher.matches); an empty re accepts every simple value.
 func simpleRE(re string) typeValidator {
+	if re == "" {
+		return (*xmpNode).isSimple
+	}
 	r := regexp.MustCompile(`^(?:` + re + `)$`)
-	return func(n *xmpNode, _ *typeContainer) bool { return n.kind == xmpSimple && r.MatchString(n.value) }
+	return func(n *xmpNode) bool { return n.isSimple() && r.MatchString(n.value) }
 }
 
-func isSimple(n *xmpNode, _ *typeContainer) bool { return n.kind == xmpSimple }
-
-// structValidator checks a struct whose fields are in ns and have the
-// given types.
-func structValidator(ns string, fields map[string]string) typeValidator {
-	return func(n *xmpNode, tc *typeContainer) bool {
-		if n.kind != xmpStruct {
+func (tc *typeContainer) registerStruct(name, ns string, fields map[string]string) {
+	tc.validators[simplifyType(name)] = func(n *xmpNode) bool {
+		if !n.isStruct() {
 			return false
 		}
 		for _, f := range n.children {
@@ -71,26 +104,34 @@ func structValidator(ns string, fields map[string]string) typeValidator {
 	}
 }
 
-var arrayPrefixes = []struct {
+// arrayKinds are the array types in the order of veraPDF's ArrayTypeEnum.
+var arrayKinds = []struct {
 	prefix string
-	kind   xmpKind
-}{{"bag", xmpBag}, {"seq", xmpSeq}, {"alt", xmpAlt}}
+	is     func(*xmpNode) bool
+}{{"bag", (*xmpNode).isBag}, {"alt", (*xmpNode).isAlt}, {"seq", (*xmpNode).isSeq}}
 
-var choiceRE = regexp.MustCompile(`(open |closed )?(choice |choice$)(of )?`)
+// choiceRE is veraPDF's "(open |closed )?(choice |choice$)(of )?" with
+// Java's '$', which also matches before a final line terminator; the
+// terminator is kept by the replacement.
+var choiceRE = regexp.MustCompile(`(open |closed )?(choice |choice((?:\r\n|[\n\r\x{85}\x{2028}\x{2029}])?)$)(of )?`)
 
-// simplifyType normalizes a value type name like veraPDF: lower case,
-// without "open/closed choice of", and with "text" as the default item
-// type of arrays.
+// javaTrim mirrors java.lang.String.trim.
+func javaTrim(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool { return r <= ' ' })
+}
+
+// simplifyType normalizes a value type name like veraPDF's
+// ValidatorsContainer.getSimplifiedType.
 func simplifyType(t string) string {
-	res := strings.TrimSpace(choiceRE.ReplaceAllString(strings.ToLower(t), ""))
-	if res == "" {
+	res := javaTrim(choiceRE.ReplaceAllString(strings.ToLower(t), "$3"))
+	switch {
+	case res == "":
 		return "text"
-	}
-	if strings.HasSuffix(res, "lang alt") {
+	case strings.HasSuffix(res, "lang alt"):
 		return res
 	}
-	for _, p := range arrayPrefixes {
-		if strings.HasSuffix(res, p.prefix) {
+	for _, k := range arrayKinds {
+		if strings.HasSuffix(res, k.prefix) {
 			return res + " text"
 		}
 	}
@@ -103,13 +144,13 @@ func (tc *typeContainer) validate(n *xmpNode, t string) bool {
 	if t == "any" {
 		return true
 	}
-	for _, p := range arrayPrefixes {
-		if rest, ok := strings.CutPrefix(t, p.prefix+" "); ok {
-			if n.kind != p.kind {
+	for _, k := range arrayKinds {
+		if rest, ok := strings.CutPrefix(t, k.prefix+" "); ok {
+			if !k.is(n) {
 				return false
 			}
 			for _, c := range n.children {
-				if !tc.validate(c, rest) {
+				if !tc.arrayOwner.validate(c, rest) {
 					return false
 				}
 			}
@@ -117,7 +158,7 @@ func (tc *typeContainer) validate(n *xmpNode, t string) bool {
 		}
 	}
 	v, ok := tc.validators[t]
-	return ok && v(n, tc)
+	return ok && v(n)
 }
 
 // knownType reports whether the type name t can be validated.
@@ -125,10 +166,9 @@ func (tc *typeContainer) knownType(t string) bool {
 	t = simplifyType(t)
 	for again := true; again; {
 		again = false
-		for _, p := range arrayPrefixes {
-			if rest, ok := strings.CutPrefix(t, p.prefix+" "); ok {
-				t = rest
-				again = true
+		for _, k := range arrayKinds {
+			if rest, ok := strings.CutPrefix(t, k.prefix+" "); ok {
+				t, again = rest, true
 				break
 			}
 		}
@@ -137,95 +177,169 @@ func (tc *typeContainer) knownType(t string) bool {
 	return ok
 }
 
-var (
-	xmpDateRE = regexp.MustCompile(`^-?(\d{4})(?:-(\d{2})(?:-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?(Z|[+-]\d{2}:\d{2})?)?)?)?$`)
-)
-
-// isXMPDate checks an ISO 8601 date as accepted by the XMP toolkit.
-func isXMPDate(n *xmpNode, _ *typeContainer) bool {
-	if n.kind != xmpSimple {
-		return false
-	}
-	m := xmpDateRE.FindStringSubmatch(strings.TrimSpace(n.value))
-	if m == nil {
-		return false
-	}
-	check := func(s string, lo, hi int) bool {
-		if s == "" {
-			return true
+// isXMPDate mirrors veraPDF's DateTypeValidator, which accepts what
+// ISO8601Converter.parse of the XMP toolkit parses: out of range values
+// are clamped, not rejected, and the empty string is a date.
+func isXMPDate(s string) bool {
+	i := 0
+	ch := func() byte {
+		if i < len(s) {
+			return s[i]
 		}
-		v, _ := strconv.Atoi(s)
-		return v >= lo && v <= hi
+		return 0
 	}
-	return check(m[2], 1, 12) && check(m[3], 1, 31) && check(m[4], 0, 23) && check(m[5], 0, 59) && check(m[6], 0, 59)
+	more := func() bool { return i < len(s) }
+	digits := func() bool {
+		start := i
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i > start
+	}
+	if s == "" {
+		return true
+	}
+	if s[0] == '-' {
+		i++
+	}
+	if !digits() || more() && ch() != '-' { // year
+		return false
+	}
+	if !more() {
+		return true
+	}
+	i++
+	if !digits() || more() && ch() != '-' { // month
+		return false
+	}
+	if !more() {
+		return true
+	}
+	i++
+	if !digits() || more() && ch() != 'T' { // day
+		return false
+	}
+	if !more() {
+		return true
+	}
+	i++
+	if !digits() { // hour
+		return false
+	}
+	if !more() {
+		return true
+	}
+	if ch() == ':' {
+		i++
+		if !digits() || more() && strings.IndexByte(":Z+-", ch()) < 0 { // minute
+			return false
+		}
+	}
+	switch {
+	case !more():
+		return true
+	case ch() == ':':
+		i++
+		if !digits() || more() && strings.IndexByte(".Z+-", ch()) < 0 { // seconds
+			return false
+		}
+		if ch() == '.' {
+			i++
+			if !digits() || more() && strings.IndexByte("Z+-", ch()) < 0 {
+				return false
+			}
+		}
+	case strings.IndexByte("Z+-", ch()) < 0:
+		return false
+	}
+	switch {
+	case !more():
+		return true
+	case ch() == 'Z':
+		i++
+	default:
+		i++ // '+' or '-'
+		if !digits() {
+			return false
+		}
+		if more() {
+			if ch() != ':' {
+				return false
+			}
+			i++
+			if !digits() {
+				return false
+			}
+		}
+	}
+	return !more()
 }
 
-func isLangAlt(n *xmpNode, _ *typeContainer) bool {
-	return n.isAltText() || (n.kind == xmpAlt && len(n.children) == 0)
+func isXMPDateNode(n *xmpNode) bool { return n.isSimple() && isXMPDate(n.value) }
+
+// isLangAlt mirrors LangAltValidator: an alternative array of language
+// qualified items, or an empty alternative array.
+func isLangAlt(n *xmpNode) bool {
+	return n.opts&optArrayAltText != 0 || (len(n.children) == 0 && n.isAlternate())
 }
 
-// baseContainer has the simple types every container knows.
-func baseContainer() *typeContainer {
-	tc := &typeContainer{validators: map[string]typeValidator{
-		"date":           isXMPDate,
-		"lang alt":       isLangAlt,
-		"uri":            isSimple,
-		"url":            isSimple,
-		"xpath":          isSimple,
-		"boolean":        simpleRE(`^True$|^False$`),
-		"integer":        simpleRE(`^[+-]?\d+$`),
-		"real":           simpleRE(`^[+-]?\d+\.?\d*|[+-]?\d*\.?\d+$`),
-		"mimetype":       simpleRE(`^[-\w+\.]+/[-\w+\.]+$`),
-		"propername":     isSimple,
-		"text":           isSimple,
-		"agentname":      isSimple,
-		"rational":       isSimple,
-		"renditionclass": isSimple,
-	}}
-	return tc
-}
-
-func addStruct(tc *typeContainer, name, ns string, fields ...string) {
+// structFields turns a list of name, type pairs into a map.
+func structFields(kv ...string) map[string]string {
 	m := map[string]string{}
-	for i := 0; i+1 < len(fields); i += 2 {
-		m[fields[i]] = fields[i+1]
+	for i := 0; i+1 < len(kv); i += 2 {
+		m[kv[i]] = kv[i+1]
 	}
-	tc.validators[name] = structValidator(ns, m)
+	return m
 }
 
-// predefinedContainer returns the types of the predefined schemas for
-// PDF/A-2 and PDF/A-3.
-var predefinedContainer = func() *typeContainer {
-	tc := baseContainer()
-	addStruct(tc, "dimensions", nsDimensions, "w", "real", "h", "real", "unit", "text")
-	addStruct(tc, "thumbnail", nsImage, "height", "integer", "width", "integer", "image", "text", "format", "text")
-	addStruct(tc, "resourceevent", nsResEvent, "action", "text", "instanceID", "uri", "parameters", "text", "softwareAgent", "agentname", "when", "date")
-	addStruct(tc, "resourceref", nsResRef, "instanceID", "uri", "documentID", "uri", "versionID", "text", "renditionClass", "renditionclass",
-		"renditionParams", "text", "manager", "agentname", "managerVariant", "text", "manageTo", "uri", "manageUI", "uri")
-	addStruct(tc, "version", nsVersion, "comments", "text", "event", "resourceevent", "modifyDate", "date", "modifier", "propername", "version", "text")
-	addStruct(tc, "job", nsJob, "name", "text", "id", "text", "url", "url")
-	addStruct(tc, "flash", nsEXIF, "Fired", "boolean", "Function", "boolean", "RedEyeMode", "boolean", "Return", "text", "Mode", "text")
-	addStruct(tc, "oecf/sfr", nsEXIF, "Columns", "integer", "Rows", "integer", "Names", "seq text", "Values", "seq rational")
-	addStruct(tc, "cfapattern", nsEXIF, "Columns", "integer", "Rows", "integer", "Values", "seq integer")
-	addStruct(tc, "devicesettings", nsEXIF, "Columns", "integer", "Rows", "integer", "Settings", "seq text")
+// newPredefinedContainer mirrors ValidatorsContainerCreator.
+// createValidatorsContainerPredefinedForPDFA_2_3 without closed choice
+// checks. Every call returns a new container whose structured types refer
+// to it, as in Java.
+func newPredefinedContainer() *typeContainer {
+	tc := newTypeContainer()
+	tc.registerStruct("dimensions", nsDimensions, structFields("w", "real", "h", "real", "unit", "text"))
+	tc.registerStruct("thumbnail", nsImage, structFields("height", "integer", "width", "integer", "image", "text", "format", "text"))
+	tc.registerStruct("resourceevent", nsResEvent, structFields("action", "text", "instanceID", "uri", "parameters", "text",
+		"softwareAgent", "agentname", "when", "date"))
+	tc.registerStruct("resourceref", nsResRef, structFields("instanceID", "uri", "documentID", "uri", "versionID", "text",
+		"renditionClass", "renditionclass", "renditionParams", "text", "manager", "agentname", "managerVariant", "text",
+		"manageTo", "uri", "manageUI", "uri"))
+	tc.registerStruct("version", nsVersion, structFields("comments", "text", "event", "resourceevent", "modifyDate", "date",
+		"modifier", "propername", "version", "text"))
+	tc.registerStruct("job", nsJob, structFields("name", "text", "id", "text", "url", "url"))
+	tc.registerStruct("flash", nsEXIF, structFields("Fired", "boolean", "Function", "boolean", "RedEyeMode", "boolean",
+		"Return", "text", "Mode", "text"))
+	tc.registerStruct("oecf/sfr", nsEXIF, structFields("Columns", "integer", "Rows", "integer", "Names", "seq text", "Values", "seq rational"))
+	tc.registerStruct("cfapattern", nsEXIF, structFields("Columns", "integer", "Rows", "integer", "Values", "seq integer"))
+	tc.registerStruct("devicesettings", nsEXIF, structFields("Columns", "integer", "Rows", "integer", "Settings", "seq text"))
 	tc.validators["gpscoordinate"] = simpleRE(`^\d{1,3},\d{1,2}(,\d{1,2}|\.\d+)[NSEW]$`)
-	tc.validators["locale"] = isSimple
-	addStruct(tc, "colorant", nsGraphics, "swatchName", "text", "mode", "text", "type", "text", "cyan", "real", "magenta", "real",
-		"yellow", "real", "black", "real", "red", "integer", "green", "integer", "blue", "integer", "L", "real", "A", "integer", "B", "integer")
-	addStruct(tc, "font", nsFont, "fontName", "text", "fontFamily", "text", "fontFace", "text", "fontType", "text", "versionString", "text",
-		"composite", "boolean", "fontFileName", "text", "childFontFiles", "seq text")
-	addStruct(tc, "beatsplicestretch", nsDM, "useFileBeatsMarker", "boolean", "riseInDecibel", "real", "riseInTimeDuration", "time")
-	addStruct(tc, "marker", nsDM, "startTime", "any", "duration", "any", "comment", "text", "name", "text", "location", "uri", "target", "text", "type", "text")
-	addStruct(tc, "media", nsDM, "path", "uri", "track", "text", "startTime", "time", "duration", "time", "managed", "boolean", "webStatement", "uri")
-	addStruct(tc, "projectlink", nsDM, "path", "uri", "type", "text")
-	addStruct(tc, "resamplestretch", nsDM, "quality", "text")
-	addStruct(tc, "time", nsDM, "value", "integer", "scale", "rational")
-	addStruct(tc, "timecode", nsDM, "timeValue", "text", "timeFormat", "text")
-	addStruct(tc, "timescalestretch", nsDM, "frameSize", "real", "frameOverlappingPercentage", "real", "quality", "text")
+	tc.validators["locale"] = simpleRE(``)
+	tc.registerStruct("colorant", nsGraphics, structFields("swatchName", "text", "mode", "text", "type", "text",
+		"cyan", "real", "magenta", "real", "yellow", "real", "black", "real", "red", "integer", "green", "integer",
+		"blue", "integer", "L", "real", "A", "integer", "B", "integer"))
+	tc.registerStruct("font", nsFont, structFields("fontName", "text", "fontFamily", "text", "fontFace", "text",
+		"fontType", "text", "versionString", "text", "composite", "boolean", "fontFileName", "text", "childFontFiles", "seq text"))
+	tc.registerStruct("beatsplicestretch", nsDM, structFields("useFileBeatsMarker", "boolean", "riseInDecibel", "real",
+		"riseInTimeDuration", "time"))
+	tc.registerStruct("marker", nsDM, structFields("startTime", "any", "duration", "any", "comment", "text", "name", "text",
+		"location", "uri", "target", "text", "type", "text"))
+	tc.registerStruct("media", nsDM, structFields("path", "uri", "track", "text", "startTime", "time", "duration", "time",
+		"managed", "boolean", "webStatement", "uri"))
+	tc.registerStruct("projectlink", nsDM, structFields("path", "uri", "type", "text"))
+	tc.registerStruct("resamplestretch", nsDM, structFields("quality", "text"))
+	tc.registerStruct("time", nsDM, structFields("value", "integer", "scale", "rational"))
+	tc.registerStruct("timecode", nsDM, structFields("timeValue", "text", "timeFormat", "text"))
+	tc.registerStruct("timescalestretch", nsDM, structFields("frameSize", "real", "frameOverlappingPercentage", "real",
+		"quality", "text"))
 	return tc
-}()
+}
 
-// schemaDefs maps property names (namespace, local name) to value types.
+// emptyContainer is ValidatorsContainerCreator.EMPTY_VALIDATORS_CONTAINER.
+var emptyContainer = newTypeContainer()
+
+// schemaDefs mirrors veraPDF's SchemasDefinition: property names
+// (namespace, local name) mapped to value types.
 type schemaDefs struct {
 	props map[[2]string]string
 	tc    *typeContainer
@@ -247,6 +361,8 @@ func (s *schemaDefs) typeOf(ns, local string) (string, bool) {
 	return t, ok
 }
 
+// register mirrors SchemasDefinition.registerProperty: unknown types are
+// not registered, and the first registration wins.
 func (s *schemaDefs) register(ns string, kv ...string) {
 	for i := 0; i+1 < len(kv); i += 2 {
 		if !s.tc.knownType(kv[i+1]) {
@@ -260,34 +376,34 @@ func (s *schemaDefs) register(ns string, kv ...string) {
 }
 
 // predefinedSchemas are the properties of the schemas predefined for
-// PDF/A-2 and PDF/A-3: the XMP Specification 2005 schemas and the PDF/A
-// identification schema.
+// PDF/A-2 and PDF/A-3 (SchemasDefinitionCreator.
+// createPredefinedPDFA_2_3SchemasDefinition without closed choice checks),
+// registered in veraPDF's order.
 var predefinedSchemas = func() *schemaDefs {
-	s := &schemaDefs{props: map[[2]string]string{}, tc: predefinedContainer}
-	s.register(nsPDFAID, "part", "integer", "amd", "text", "corr", "text", "conformance", "text")
+	s := &schemaDefs{props: map[[2]string]string{}, tc: newPredefinedContainer()}
+	// common to PDF/A-1, -2 and -3
+	s.register(nsPDFAID, "part", "integer", "amd", "text")
 	s.register(nsDC, "contributor", "bag propername", "coverage", "text", "creator", "seq propername", "date", "seq date",
 		"description", "lang alt", "format", "mimetype", "identifier", "text", "language", "bag locale", "publisher", "bag propername",
 		"relation", "bag text", "rights", "lang alt", "source", "text", "subject", "bag text", "title", "lang alt", "type", "bag text")
 	s.register(nsXMP, "Advisory", "bag text", "BaseURL", "url", "CreateDate", "date", "CreatorTool", "agentname", "Identifier", "bag text",
-		"MetadataDate", "date", "ModifyDate", "date", "Nickname", "text", "Thumbnails", "alt thumbnail", "Label", "text", "Rating", "real")
+		"MetadataDate", "date", "ModifyDate", "date", "Nickname", "text", "Thumbnails", "alt thumbnail")
 	s.register(nsXMPRights, "Certificate", "url", "Marked", "boolean", "Owner", "bag propername", "UsageTerms", "lang alt", "WebStatement", "url")
 	s.register(nsXMPMM, "DerivedFrom", "resourceref", "DocumentID", "uri", "History", "seq resourceevent", "InstanceID", "uri",
 		"ManagedFrom", "resourceref", "Manager", "agentname", "ManageTo", "uri", "ManageUI", "uri", "ManagerVariant", "text",
 		"RenditionClass", "renditionclass", "RenditionParams", "text", "VersionID", "text", "Versions", "seq version",
 		"LastURL", "url", "RenditionOf", "resourceref", "SaveID", "integer")
 	s.register(nsXMPBJ, "JobRef", "bag job")
-	s.register(nsXMPTPg, "MaxPageSize", "dimensions", "NPages", "integer", "Fonts", "bag font", "Colorants", "seq colorant", "PlateNames", "seq text")
+	s.register(nsXMPTPg, "MaxPageSize", "dimensions", "NPages", "integer")
 	s.register(nsPDF, "Keywords", "text", "PDFVersion", "text", "Producer", "agentname")
 	s.register(nsPhotoshop, "AuthorsPosition", "text", "CaptionWriter", "propername", "Category", "text", "City", "text", "Country", "text",
 		"Credit", "text", "DateCreated", "date", "Headline", "text", "Instructions", "text", "Source", "text", "State", "text",
-		"TransmissionReference", "text", "Urgency", "integer", "SupplementalCategories", "bag text")
+		"TransmissionReference", "text", "Urgency", "integer")
 	s.register(nsTIFF, "ImageWidth", "integer", "ImageLength", "integer", "BitsPerSample", "seq integer", "SamplesPerPixel", "integer",
 		"XResolution", "rational", "YResolution", "rational", "TransferFunction", "seq integer", "WhitePoint", "seq rational",
 		"PrimaryChromaticities", "seq rational", "YCbCrCoefficients", "seq rational", "ReferenceBlackWhite", "seq rational",
 		"DateTime", "date", "ImageDescription", "lang alt", "Make", "propername", "Model", "propername", "Software", "agentname",
-		"Artist", "propername", "Copyright", "lang alt", "Compression", "integer", "PhotometricInterpretation", "integer",
-		"Orientation", "integer", "PlanarConfiguration", "integer", "YCbCrPositioning", "integer", "ResolutionUnit", "integer",
-		"YCbCrSubSampling", "seq integer")
+		"Artist", "propername", "Copyright", "lang alt")
 	s.register(nsEXIF, "CompressedBitsPerPixel", "rational", "PixelXDimension", "integer", "PixelYDimension", "integer",
 		"UserComment", "lang alt", "RelatedSoundFile", "text", "DateTimeOriginal", "date", "DateTimeDigitized", "date",
 		"ExposureTime", "rational", "FNumber", "rational", "SpectralSensitivity", "text", "ISOSpeedRatings", "seq integer",
@@ -300,14 +416,21 @@ var predefinedSchemas = func() *schemaDefs {
 		"GPSLongitude", "gpscoordinate", "GPSAltitude", "rational", "GPSTimeStamp", "date", "GPSSatellites", "text", "GPSDOP", "rational",
 		"GPSSpeed", "rational", "GPSTrack", "rational", "GPSImgDirection", "rational", "GPSMapDatum", "text",
 		"GPSDestLatitude", "gpscoordinate", "GPSDestLongitude", "gpscoordinate", "GPSDestBearing", "rational",
-		"GPSDestDistance", "rational", "GPSProcessingMethod", "text", "GPSAreaInformation", "text",
-		"ExposureProgram", "integer", "MeteringMode", "integer", "FocalPlaneResolutionUnit", "integer", "SensingMethod", "integer",
-		"FileSource", "integer", "SceneType", "integer", "CustomRendered", "integer", "ExposureMode", "integer", "WhiteBalance", "integer",
-		"SceneCaptureType", "integer", "GainControl", "integer", "Contrast", "integer", "Saturation", "integer", "Sharpness", "integer",
-		"SubjectDistanceRange", "integer", "GPSAltitudeRef", "integer", "GPSStatus", "text", "GPSSpeedRef", "text", "GPSTrackRef", "text",
-		"GPSImgDirectionRef", "text", "GPSDestBearingRef", "text", "GPSDestDistanceRef", "text", "GPSDifferential", "integer",
-		"ComponentsConfiguration", "seq integer", "ExifVersion", "text", "FlashpixVersion", "text", "GPSMeasureMode", "text",
-		"ColorSpace", "integer", "LightSource", "integer")
+		"GPSDestDistance", "rational", "GPSProcessingMethod", "text", "GPSAreaInformation", "text")
+	s.register(nsTIFF, "Compression", "integer", "PhotometricInterpretation", "integer", "Orientation", "integer",
+		"PlanarConfiguration", "integer", "YCbCrPositioning", "integer", "ResolutionUnit", "integer")
+	s.register(nsEXIF, "ExposureProgram", "integer", "MeteringMode", "integer", "FocalPlaneResolutionUnit", "integer",
+		"SensingMethod", "integer", "FileSource", "integer", "SceneType", "integer", "CustomRendered", "integer",
+		"ExposureMode", "integer", "WhiteBalance", "integer", "SceneCaptureType", "integer", "GainControl", "integer",
+		"Contrast", "integer", "Saturation", "integer", "Sharpness", "integer", "SubjectDistanceRange", "integer",
+		"GPSAltitudeRef", "integer", "GPSStatus", "text", "GPSSpeedRef", "text", "GPSTrackRef", "text",
+		"GPSImgDirectionRef", "text", "GPSDestBearingRef", "text", "GPSDestDistanceRef", "text", "GPSDifferential", "integer")
+	s.register(nsTIFF, "YCbCrSubSampling", "seq integer")
+	s.register(nsEXIF, "ComponentsConfiguration", "seq integer")
+	// specified for PDF/A-2 and -3
+	s.register(nsPDFAID, "corr", "text")
+	s.register(nsXMP, "Label", "text", "Rating", "real")
+	s.register(nsXMPTPg, "Fonts", "bag font", "Colorants", "seq colorant", "PlateNames", "seq text")
 	s.register(nsDM, "projectRef", "projectlink", "videoFrameRate", "text", "videoFrameSize", "dimensions", "videoPixelAspectRatio", "rational",
 		"videoAlphaUnityIsTransparent", "boolean", "videoAlphaPremultipleColor", "colorant", "videoCompressor", "text",
 		"audioSampleRate", "integer", "audioCompressor", "text", "speakerPlacement", "text", "fileDataRate", "rational",
@@ -317,9 +440,8 @@ var predefinedSchemas = func() *schemaDefs {
 		"audioModDate", "date", "metadataModDate", "date", "artist", "text", "album", "text", "trackNumber", "integer", "genre", "text",
 		"copyright", "text", "releaseDate", "date", "composer", "text", "engineer", "text", "tempo", "real", "instrument", "text",
 		"introTime", "time", "outCue", "time", "relativeTimestamp", "time", "loop", "boolean", "numberOfBeats", "real",
-		"timeScaleParams", "timescalestretch", "resampleParams", "resamplestretch", "beatSpliceParams", "beatsplicestretch",
-		"videoPixelDepth", "text", "videoColorSpace", "text", "videoAlphaMode", "text", "videoFieldOrder", "text", "pullDown", "text",
-		"audioSampleType", "text", "audioChannelType", "text", "key", "text", "stretchMode", "text", "timeSignature", "text", "scaleType", "text")
+		"timeScaleParams", "timescalestretch", "resampleParams", "resamplestretch", "beatSpliceParams", "beatsplicestretch")
+	s.register(nsPhotoshop, "SupplementalCategories", "bag text")
 	s.register(nsCameraRaw, "AutoBrightness", "boolean", "AutoContrast", "boolean", "AutoExposure", "boolean", "AutoShadows", "boolean",
 		"BlueHue", "integer", "BlueSaturation", "integer", "Brightness", "integer", "CameraProfile", "text", "ChromaticAberrationB", "integer",
 		"ChromaticAberrationR", "integer", "ColorNoiseReduction", "integer", "Contrast", "integer", "CropTop", "real", "CropLeft", "real",
@@ -327,9 +449,16 @@ var predefinedSchemas = func() *schemaDefs {
 		"Exposure", "real", "GreenHue", "integer", "GreenSaturation", "integer", "HasCrop", "boolean", "HasSettings", "boolean",
 		"LuminanceSmoothing", "integer", "RawFileName", "text", "RedHue", "integer", "RedSaturation", "integer", "Saturation", "integer",
 		"Shadows", "integer", "ShadowTint", "integer", "Sharpness", "integer", "Temperature", "integer", "Tint", "integer",
-		"ToneCurveName", "text", "Version", "text", "VignetteAmount", "integer", "VignetteMidpoint", "integer", "WhiteBalance", "text",
-		"ToneCurve", "seq text")
+		"ToneCurveName", "text", "Version", "text", "VignetteAmount", "integer", "VignetteMidpoint", "integer")
+	s.register(nsEXIF, "ExifVersion", "text", "FlashpixVersion", "text", "GPSMeasureMode", "text")
 	s.register(nsEXIFAux, "Lens", "text", "SerialNumber", "text")
+	s.register(nsPDFAID, "conformance", "text")
+	s.register(nsDM, "videoPixelDepth", "text", "videoColorSpace", "text", "videoAlphaMode", "text", "videoFieldOrder", "text",
+		"pullDown", "text", "audioSampleType", "text", "audioChannelType", "text", "key", "text", "stretchMode", "text",
+		"timeSignature", "text", "scaleType", "text")
+	s.register(nsCameraRaw, "WhiteBalance", "text")
+	s.register(nsEXIF, "ColorSpace", "integer", "LightSource", "integer")
+	s.register(nsCameraRaw, "ToneCurve", "seq text")
 	return s
 }()
 
@@ -341,9 +470,11 @@ var extensionFieldNames = map[string][]string{
 	nsPDFAField:    {"description", "name", "valueType"},
 }
 
-// buildExtensionDefs creates the schema definitions declared by a
-// pdfaExtension:schemas node, keyed by namespace. Value types and
-// properties of an earlier definition set (base) are inherited.
+// buildExtensionDefs mirrors SchemasDefinitionCreator.
+// createExtendedSchemasDefinition for PDF/A-2 and -3: the schema
+// definitions declared by a pdfaExtension:schemas node, keyed by
+// namespace. The value types of a definition of the same namespace in
+// base (the main packet) are inherited.
 func buildExtensionDefs(base map[string]*schemaDefs, schemas *xmpNode) map[string]*schemaDefs {
 	res := map[string]*schemaDefs{}
 	if schemas == nil || !schemas.isArray() {
@@ -377,7 +508,7 @@ func buildExtensionDefs(base map[string]*schemaDefs, schemas *xmpNode) map[strin
 		if b, ok := base[ns]; ok {
 			tc = b.tc.clone()
 		} else {
-			tc = predefinedContainer.clone()
+			tc = newPredefinedContainer()
 		}
 		registerValueTypes(tc, typeNode)
 		defs := &schemaDefs{props: map[[2]string]string{}, tc: tc}
@@ -404,6 +535,9 @@ func buildExtensionDefs(base map[string]*schemaDefs, schemas *xmpNode) map[strin
 	return res
 }
 
+// registerValueTypes mirrors ValidatorsContainerCreator.registerTypeNode:
+// a value type without fields is a Text type, one with fields and a
+// namespace a structured type.
 func registerValueTypes(tc *typeContainer, types *xmpNode) {
 	if types == nil {
 		return
@@ -448,12 +582,11 @@ func registerValueTypes(tc *typeContainer, types *xmpNode) {
 		if !hasName {
 			continue
 		}
-		key := simplifyType(name)
 		switch {
 		case len(fields) == 0:
-			tc.validators[key] = isSimple
+			tc.validators[simplifyType(name)] = simpleRE(``)
 		case hasNS:
-			tc.validators[key] = structValidator(ns, fields)
+			tc.registerStruct(name, ns, fields)
 		}
 	}
 }

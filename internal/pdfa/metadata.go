@@ -3,87 +3,143 @@ package pdfa
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/worldiety/einvoice-validator/internal/pdf"
 	"github.com/worldiety/einvoice-validator/internal/report"
 )
 
+// xpacketBytesRE and xpacketEncodingRE are veraPDF's patterns for the
+// bytes and encoding attributes of the xpacket header (AXLXMPPackage),
+// with Java's \s.
 var (
-	xpacketBytesRE    = regexp.MustCompile(`bytes\s*=\s*'[^']*'|bytes\s*=\s*"[^"]*"`)
-	xpacketEncodingRE = regexp.MustCompile(`encoding\s*=\s*'[^']*'|encoding\s*=\s*"[^"]*"`)
+	xpacketBytesRE    = regexp.MustCompile(`bytes[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*'[^']*'|bytes[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*"[^"]*"`)
+	xpacketEncodingRE = regexp.MustCompile(`encoding[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*'[^']*'|encoding[ \t\n\x0B\f\r]*=[ \t\n\x0B\f\r]*"[^"]*"`)
 )
 
-// mainXMP parses the catalog metadata stream.
-func (c *checker) mainXMP() (*xmpPacket, string, bool) {
-	mdObj := c.doc.Catalog().Get("Metadata")
-	md := c.stream(mdObj)
-	if md == nil {
-		return nil, "", false
-	}
-	l := loc(mdObj, "catalog metadata")
-	data, err := c.doc.Decode(md)
-	if err != nil && len(data) == 0 {
-		return &xmpPacket{encoding: "UTF-8", err: fmt.Errorf("cannot decode the metadata stream: %v", err)}, l, true
-	}
-	return parseXMP(data), l, true
+// isMetadataObject mirrors PDMetadata.isMetadataObject of veraPDF.
+func (c *checker) isMetadataObject(s *pdf.Stream) bool {
+	return s != nil && c.name(s.Dict.Get("Type")) == "Metadata" && c.name(s.Dict.Get("Subtype")) == "XML"
 }
 
-// checkMetadata checks the XMP metadata (6.6.2, 6.6.4).
+// parseMetadata decodes and parses a metadata stream.
+func (c *checker) parseMetadata(s *pdf.Stream) *xmpPacket {
+	data, err := c.doc.Decode(s)
+	if err != nil && len(data) == 0 {
+		return &xmpPacket{err: fmt.Errorf("cannot decode the metadata stream: %v", err)}
+	}
+	return parseXMP(data)
+}
+
+// checkMetadata checks the XMP metadata (6.6.2, 6.6.4) of the packets
+// veraPDF builds: the main packet from the catalog, if its Metadata entry
+// is a metadata object (Type Metadata, Subtype XML), and one packet for
+// each metadata object that the Metadata entry of another dictionary
+// refers to.
 func (c *checker) checkMetadata() {
-	main, mainLoc, ok := c.mainXMP()
-	if !ok {
-		c.fail("6.6.2.1-1", loc(c.doc.Trailer().Get("Root"), "catalog"), "")
-		c.fail("6.6.4-1", "catalog", "no metadata")
-		return
+	mdObj := c.doc.Catalog().Get("Metadata")
+	mainStream := c.stream(mdObj)
+	var main *xmpPacket
+	if mainStream != nil {
+		main = c.parseMetadata(mainStream)
 	}
 	mainDefs := map[string]*schemaDefs{}
-	if main.err == nil {
+	if main != nil && main.err == nil {
 		mainDefs = buildExtensionDefs(nil, main.schemas)
 	}
-	c.checkPacket(main, mainLoc, mainDefs, mainDefs)
-	c.checkIdentification(main, mainLoc)
-	c.checkInfoConsistency(main, mainLoc)
-
-	mainRef, _ := c.doc.Catalog().Get("Metadata").(pdf.Ref)
-	for ind := range c.doc.Objects() {
-		s, ok := ind.Object.(*pdf.Stream)
-		if !ok || ind.Ref.Num == mainRef.Num || c.name(s.Dict.Get("Type")) != "Metadata" {
-			continue
+	if !c.isMetadataObject(mainStream) {
+		detail := "no metadata stream"
+		if mainStream != nil {
+			detail = "the metadata stream lacks Type Metadata or Subtype XML"
 		}
-		data, err := c.doc.Decode(s)
-		var p *xmpPacket
-		if err != nil && len(data) == 0 {
-			p = &xmpPacket{encoding: "UTF-8", err: fmt.Errorf("cannot decode the metadata stream: %v", err)}
-		} else {
-			p = parseXMP(data)
+		c.fail("6.6.2.1-1", loc(c.doc.Trailer().Get("Root"), "catalog"), "%s", detail)
+	} else {
+		mainLoc := loc(mdObj, "catalog metadata")
+		c.checkPacket(main, mainLoc, mainDefs, mainDefs)
+		c.checkIdentification(main, mainLoc)
+		c.checkInfoConsistency(main, mainLoc)
+	}
+	for _, ref := range c.metadataRefs() {
+		p := c.parseMetadata(c.stream(ref))
+		if p.err == nil && main != nil && main.err != nil {
+			// GFPDMetadata parses the catalog metadata again for its
+			// extension schemas; its failure invalidates this packet.
+			p = &xmpPacket{err: fmt.Errorf("the catalog metadata cannot be parsed: %v", main.err)}
 		}
 		cur := map[string]*schemaDefs{}
 		if p.err == nil {
 			cur = buildExtensionDefs(mainDefs, p.schemas)
 		}
-		c.checkPacket(p, ind.Ref.String(), cur, mainDefs)
+		c.checkPacket(p, ref.String(), cur, mainDefs)
 	}
 }
 
+// metadataRefs returns the metadata objects that the Metadata entry of a
+// dictionary other than the catalog refers to (GFCosDict.getMetadata), in
+// object order.
+func (c *checker) metadataRefs() []pdf.Ref {
+	seen := map[pdf.Ref]bool{}
+	var refs []pdf.Ref
+	var walk func(o pdf.Object, depth int)
+	walk = func(o pdf.Object, depth int) {
+		if depth > 64 {
+			return
+		}
+		var d pdf.Dict
+		switch v := o.(type) {
+		case pdf.Dict:
+			d = v
+		case *pdf.Stream:
+			d = v.Dict
+		case pdf.Array:
+			for _, e := range v {
+				walk(e, depth+1)
+			}
+			return
+		default:
+			return
+		}
+		if r, ok := d.Get("Metadata").(pdf.Ref); ok && !seen[r] && c.name(d.Get("Type")) != "Catalog" && c.isMetadataObject(c.stream(r)) {
+			seen[r] = true
+			refs = append(refs, r)
+		}
+		for _, k := range d.Keys() {
+			walk(d.Get(k), depth+1)
+		}
+	}
+	for ind := range c.doc.Objects() {
+		walk(ind.Object, 0)
+	}
+	return refs
+}
+
 // checkPacket checks one XMP packet. cur are the extension schemas of
-// this packet (including inherited value types), main those of the main
-// packet.
+// this packet (including value types inherited from the main packet),
+// main those of the main packet.
 func (c *checker) checkPacket(p *xmpPacket, l string, cur, main map[string]*schemaDefs) {
+	if p.err != nil {
+		// veraPDF builds the package without metadata: the serialization
+		// is invalid and the actual encoding unknown.
+		c.fail("6.6.2.1-4", l, "%v", p.err)
+		c.fail("6.6.2.1-5", l, "the packet cannot be parsed")
+		return
+	}
 	if xpacketBytesRE.MatchString(p.header) {
 		c.fail("6.6.2.1-2", l, "")
 	}
 	if xpacketEncodingRE.MatchString(p.header) {
 		c.fail("6.6.2.1-3", l, "")
 	}
-	if p.encoding != "UTF-8" {
+	switch p.encoding {
+	case "UTF-8":
+	case "":
+		c.fail("6.6.2.1-5", l, "the packet has no rdf:RDF element, so the XMP toolkit reports no encoding")
+	default:
 		c.fail("6.6.2.1-5", l, "the packet is encoded as %s", p.encoding)
-	}
-	if p.err != nil {
-		c.fail("6.6.2.1-4", l, "%v", p.err)
-		return
 	}
 	for _, prop := range p.props {
 		name := prop.prefix + ":" + prop.local
@@ -120,28 +176,20 @@ func fieldOf(n *xmpNode, ns, local string) *xmpNode { return n.child(ns, local) 
 // textField checks that a field is present, simple and written with the
 // required prefix.
 func textField(f *xmpNode, prefix string) bool {
-	return f != nil && f.kind == xmpSimple && f.prefix == prefix
+	return f != nil && f.isSimple() && f.prefix == prefix
 }
 
-// optionalSeq checks an optional field that must be an ordered array.
+// optionalSeq checks an optional field that must be an ordered array (Seq
+// or Alt) written with the required prefix or none.
 func optionalSeq(f *xmpNode, prefix string) bool {
-	return f == nil || ((f.kind == xmpSeq || f.kind == xmpAlt) && f.prefix == prefix)
+	return f == nil || (f.isOrdered() && (f.prefix == "" || f.prefix == prefix))
 }
 
 func (c *checker) undefinedFields(n *xmpNode, ns, l, what string) {
 	allowed := extensionFieldNames[ns]
 	var bad []string
 	for _, f := range n.children {
-		ok := f.ns == ns
-		if ok {
-			ok = false
-			for _, a := range allowed {
-				if f.local == a {
-					ok = true
-				}
-			}
-		}
-		if !ok {
+		if f.ns != ns || !slices.Contains(allowed, f.local) {
 			bad = append(bad, fmt.Sprintf("%s(%s)", f.local, f.ns))
 		}
 	}
@@ -151,10 +199,10 @@ func (c *checker) undefinedFields(n *xmpNode, ns, l, what string) {
 }
 
 // checkExtensionSchemas checks the PDF/A extension schema container
-// (6.6.2.3.2, 6.6.2.3.3).
+// (6.6.2.3.2, 6.6.2.3.3) like veraPDF's AXLExtensionSchema* objects.
 func (c *checker) checkExtensionSchemas(schemas *xmpNode, l string, defs map[string]*schemaDefs) {
-	if schemas.kind != xmpBag || schemas.prefix != "pdfaExtension" {
-		c.fail("6.6.2.3.3-1", l, "pdfaExtension:schemas is written as %s:schemas and is %s", schemas.prefix, kindName(schemas.kind))
+	if !schemas.isBag() || schemas.prefix != "pdfaExtension" {
+		c.fail("6.6.2.3.3-1", l, "pdfaExtension:schemas is written with prefix %q and is %s", schemas.prefix, kindName(schemas))
 	}
 	if !schemas.isArray() {
 		return
@@ -162,11 +210,9 @@ func (c *checker) checkExtensionSchemas(schemas *xmpNode, l string, defs map[str
 	for i, schema := range schemas.children {
 		what := fmt.Sprintf("extension schema %d", i+1)
 		nsField := fieldOf(schema, nsPDFASchema, "namespaceURI")
+		tc := emptyContainer
 		if nsField != nil {
 			what = fmt.Sprintf("extension schema %q", nsField.value)
-		}
-		tc := baseContainer()
-		if nsField != nil {
 			if d, ok := defs[nsField.value]; ok {
 				tc = d.tc
 			}
@@ -191,93 +237,156 @@ func (c *checker) checkExtensionSchemas(schemas *xmpNode, l string, defs map[str
 		}
 		if props != nil && props.isArray() {
 			for j, p := range props.children {
-				pwhat := fmt.Sprintf("%s, property %d", what, j+1)
-				if nf := fieldOf(p, nsPDFAProperty, "name"); nf != nil {
-					pwhat = fmt.Sprintf("%s, property %q", what, nf.value)
-				}
-				c.undefinedFields(p, nsPDFAProperty, l, pwhat)
-				if !textField(fieldOf(p, nsPDFAProperty, "name"), "pdfaProperty") {
-					c.fail("6.6.2.3.3-7", l, "%s", pwhat)
-				}
-				vt := fieldOf(p, nsPDFAProperty, "valueType")
-				if !textField(vt, "pdfaProperty") || !tc.knownType(vt.value) {
-					detail := pwhat
-					if vt != nil {
-						detail += fmt.Sprintf(", value type %q", vt.value)
-					}
-					c.fail("6.6.2.3.3-8", l, "%s", detail)
-				}
-				cat := fieldOf(p, nsPDFAProperty, "category")
-				if !textField(cat, "pdfaProperty") || (cat.value != "external" && cat.value != "internal") {
-					c.fail("6.6.2.3.3-9", l, "%s", pwhat)
-				}
-				if !textField(fieldOf(p, nsPDFAProperty, "description"), "pdfaProperty") {
-					c.fail("6.6.2.3.3-10", l, "%s", pwhat)
-				}
+				c.checkExtensionProperty(p, l, fmt.Sprintf("%s, property %d", what, j+1), tc)
 			}
 		}
 		if types != nil && types.isArray() {
 			for j, t := range types.children {
-				twhat := fmt.Sprintf("%s, value type %d", what, j+1)
-				c.undefinedFields(t, nsPDFAType, l, twhat)
-				if !textField(fieldOf(t, nsPDFAType, "type"), "pdfaType") {
-					c.fail("6.6.2.3.3-11", l, "%s", twhat)
-				}
-				if !textField(fieldOf(t, nsPDFAType, "namespaceURI"), "pdfaType") {
-					c.fail("6.6.2.3.3-12", l, "%s", twhat)
-				}
-				if !textField(fieldOf(t, nsPDFAType, "prefix"), "pdfaType") {
-					c.fail("6.6.2.3.3-13", l, "%s", twhat)
-				}
-				if !textField(fieldOf(t, nsPDFAType, "description"), "pdfaType") {
-					c.fail("6.6.2.3.3-14", l, "%s", twhat)
-				}
-				fields := fieldOf(t, nsPDFAType, "field")
-				if !optionalSeq(fields, "pdfaType") {
-					c.fail("6.6.2.3.3-15", l, "%s", twhat)
-				}
-				if fields != nil && fields.isArray() {
-					for k, f := range fields.children {
-						fwhat := fmt.Sprintf("%s, field %d", twhat, k+1)
-						c.undefinedFields(f, nsPDFAField, l, fwhat)
-						if nf := fieldOf(f, nsPDFAField, "name"); !optionalText(nf, "pdfaField") {
-							c.fail("6.6.2.3.3-16", l, "%s", fwhat)
-						}
-						vt := fieldOf(f, nsPDFAField, "valueType")
-						if !optionalText(vt, "pdfaField") || (vt != nil && !tc.knownType(vt.value)) {
-							c.fail("6.6.2.3.3-17", l, "%s", fwhat)
-						}
-						if !optionalText(fieldOf(f, nsPDFAField, "description"), "pdfaField") {
-							c.fail("6.6.2.3.3-18", l, "%s", fwhat)
-						}
-					}
-				}
+				c.checkExtensionValueType(t, l, fmt.Sprintf("%s, value type %d", what, j+1), tc)
 			}
 		}
 	}
 }
 
-// optionalText mirrors veraPDF for the pdfaField fields: a missing field
-// is valid text, but its prefix must still be pdfaField.
-func optionalText(f *xmpNode, prefix string) bool {
-	return f != nil && f.kind == xmpSimple && f.prefix == prefix
+func (c *checker) checkExtensionProperty(p *xmpNode, l, what string, tc *typeContainer) {
+	if nf := fieldOf(p, nsPDFAProperty, "name"); nf != nil {
+		what = fmt.Sprintf("%s %q", what[:strings.LastIndexByte(what, ' ')], nf.value)
+	}
+	c.undefinedFields(p, nsPDFAProperty, l, what)
+	if !textField(fieldOf(p, nsPDFAProperty, "name"), "pdfaProperty") {
+		c.fail("6.6.2.3.3-7", l, "%s", what)
+	}
+	vt := fieldOf(p, nsPDFAProperty, "valueType")
+	if !textField(vt, "pdfaProperty") || !tc.knownType(vt.value) {
+		detail := what
+		if vt != nil {
+			detail += fmt.Sprintf(", value type %q", vt.value)
+		}
+		c.fail("6.6.2.3.3-8", l, "%s", detail)
+	}
+	cat := fieldOf(p, nsPDFAProperty, "category")
+	if !textField(cat, "pdfaProperty") || (cat.value != "external" && cat.value != "internal") {
+		c.fail("6.6.2.3.3-9", l, "%s", what)
+	}
+	if !textField(fieldOf(p, nsPDFAProperty, "description"), "pdfaProperty") {
+		c.fail("6.6.2.3.3-10", l, "%s", what)
+	}
 }
 
-func kindName(k xmpKind) string {
-	switch k {
-	case xmpStruct:
+func (c *checker) checkExtensionValueType(t *xmpNode, l, what string, tc *typeContainer) {
+	c.undefinedFields(t, nsPDFAType, l, what)
+	if !textField(fieldOf(t, nsPDFAType, "type"), "pdfaType") {
+		c.fail("6.6.2.3.3-11", l, "%s", what)
+	}
+	if !textField(fieldOf(t, nsPDFAType, "namespaceURI"), "pdfaType") {
+		c.fail("6.6.2.3.3-12", l, "%s", what)
+	}
+	if !textField(fieldOf(t, nsPDFAType, "prefix"), "pdfaType") {
+		c.fail("6.6.2.3.3-13", l, "%s", what)
+	}
+	if !textField(fieldOf(t, nsPDFAType, "description"), "pdfaType") {
+		c.fail("6.6.2.3.3-14", l, "%s", what)
+	}
+	fields := fieldOf(t, nsPDFAType, "field")
+	if !optionalSeq(fields, "pdfaType") {
+		c.fail("6.6.2.3.3-15", l, "%s", what)
+	}
+	if fields == nil || !fields.isArray() {
+		return
+	}
+	for k, f := range fields.children {
+		fwhat := fmt.Sprintf("%s, field %d", what, k+1)
+		c.undefinedFields(f, nsPDFAField, l, fwhat)
+		// a missing name, value type or description fails as well:
+		// veraPDF requires its prefix to be pdfaField
+		if !textField(fieldOf(f, nsPDFAField, "name"), "pdfaField") {
+			c.fail("6.6.2.3.3-16", l, "%s", fwhat)
+		}
+		vt := fieldOf(f, nsPDFAField, "valueType")
+		if !textField(vt, "pdfaField") || !tc.knownType(vt.value) {
+			c.fail("6.6.2.3.3-17", l, "%s", fwhat)
+		}
+		if !textField(fieldOf(f, nsPDFAField, "description"), "pdfaField") {
+			c.fail("6.6.2.3.3-18", l, "%s", fwhat)
+		}
+	}
+}
+
+func kindName(n *xmpNode) string {
+	switch {
+	case n.isStruct():
 		return "a struct"
-	case xmpBag:
-		return "a Bag"
-	case xmpSeq:
-		return "a Seq"
-	case xmpAlt:
+	case n.isAlt():
 		return "an Alt"
+	case n.isSeq():
+		return "a Seq"
+	case n.isArray():
+		return "a Bag"
 	}
 	return "a simple value"
 }
 
-// checkIdentification checks the PDF/A identification schema (6.6.4).
+// javaParseInt mirrors java.lang.Integer.parseInt: an optional sign and
+// decimal digits of any script, no white space, within 32 bits.
+func javaParseInt(s string) (int64, bool) {
+	rs := []rune(s)
+	if len(rs) == 0 {
+		return 0, false
+	}
+	neg := false
+	if rs[0] == '-' || rs[0] == '+' {
+		neg = rs[0] == '-'
+		rs = rs[1:]
+		if len(rs) == 0 {
+			return 0, false
+		}
+	}
+	var v int64
+	for _, r := range rs {
+		d := javaDigit(r)
+		if d < 0 {
+			return 0, false
+		}
+		if v = v*10 + int64(d); v > 1<<31 {
+			return 0, false
+		}
+	}
+	if neg {
+		v = -v
+	}
+	if v > 1<<31-1 {
+		return 0, false
+	}
+	return v, true
+}
+
+// javaDigit mirrors Character.digit(r, 10): the value of a decimal digit
+// of any script, or -1. Decimal digits come in runs of ten starting with
+// zero.
+func javaDigit(r rune) int {
+	if r >= '0' && r <= '9' {
+		return int(r - '0')
+	}
+	if !unicode.IsDigit(r) {
+		return -1
+	}
+	for _, rg := range unicode.Nd.R16 {
+		if rune(rg.Lo) <= r && r <= rune(rg.Hi) {
+			return int(r-rune(rg.Lo)) / int(rg.Stride) % 10
+		}
+	}
+	for _, rg := range unicode.Nd.R32 {
+		if rune(rg.Lo) <= r && r <= rune(rg.Hi) {
+			return int(r-rune(rg.Lo)) / int(rg.Stride) % 10
+		}
+	}
+	return -1
+}
+
+// checkIdentification checks the PDF/A identification schema (6.6.4)
+// like veraPDF's AXLPDFAIdentification: a part that is not simple or not
+// an integer counts as missing, and properties written without prefix
+// pass the prefix rules.
 func (c *checker) checkIdentification(p *xmpPacket, l string) {
 	var part, conf, amd, corr *xmpNode
 	found := false
@@ -304,12 +413,17 @@ func (c *checker) checkIdentification(p *xmpPacket, l string) {
 		return
 	}
 	want := c.opts.Part
-	if part == nil || part.kind != xmpSimple {
+	switch {
+	case part == nil:
 		c.fail("6.6.4-2", l, "pdfaid:part is missing")
-	} else if v, err := strconv.Atoi(strings.TrimSpace(part.value)); err != nil || v != want {
-		c.fail("6.6.4-2", l, "pdfaid:part is %q, expected %d", part.value, want)
+	case !part.isSimple():
+		c.fail("6.6.4-2", l, "pdfaid:part is not a simple value")
+	default:
+		if v, ok := javaParseInt(part.value); !ok || v != int64(want) {
+			c.fail("6.6.4-2", l, "pdfaid:part is %q, expected %d", part.value, want)
+		}
 	}
-	if conf == nil || conf.kind != xmpSimple || (conf.value != "A" && conf.value != "B" && conf.value != "U") {
+	if conf == nil || !conf.isSimple() || (conf.value != "A" && conf.value != "B" && conf.value != "U") {
 		v := ""
 		if conf != nil {
 			v = conf.value
@@ -320,7 +434,7 @@ func (c *checker) checkIdentification(p *xmpPacket, l string) {
 		n    *xmpNode
 		rule string
 	}{{part, "6.6.4-4"}, {conf, "6.6.4-5"}, {amd, "6.6.4-6"}, {corr, "6.6.4-7"}} {
-		if x.n != nil && x.n.prefix != "pdfaid" {
+		if x.n != nil && x.n.prefix != "" && x.n.prefix != "pdfaid" {
 			c.fail(x.rule, l, "prefix %q", x.n.prefix)
 		}
 	}
@@ -352,7 +466,7 @@ func (c *checker) checkInfoConsistency(p *xmpPacket, l string) {
 		if n == nil {
 			return "", false
 		}
-		if n.kind == xmpSimple {
+		if n.isSimple() {
 			return n.value, true
 		}
 		if len(n.children) == 0 {
@@ -360,7 +474,7 @@ func (c *checker) checkInfoConsistency(p *xmpPacket, l string) {
 		}
 		if preferDefault {
 			for _, ch := range n.children {
-				if ch.lang == "x-default" {
+				if lang, _ := ch.lang(); lang == "x-default" {
 					return ch.value, true
 				}
 			}

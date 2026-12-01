@@ -9,6 +9,30 @@ import (
 	"github.com/worldiety/einvoice-validator/internal/pdf"
 )
 
+// FuzzParseXMP checks that the XMP parser and the value type checks
+// neither panic nor take long on arbitrary packets.
+func FuzzParseXMP(f *testing.F) {
+	for _, c := range xmpSerializationCases {
+		f.Add([]byte(c.data))
+	}
+	f.Add([]byte(packet(extensionSchema)))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		start := time.Now()
+		p := parseXMP(data)
+		defs := buildExtensionDefs(nil, p.schemas)
+		for _, prop := range p.props {
+			for _, d := range []*schemaDefs{defs[prop.ns], predefinedSchemas} {
+				if typ, ok := d.typeOf(prop.ns, prop.local); ok {
+					d.tc.validate(prop, typ)
+				}
+			}
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Fatalf("parsing %d bytes took %v", len(data), d)
+		}
+	})
+}
+
 // FuzzValidate checks that the PDF/A checks neither panic (a recovered
 // panic is reported as PDFA-INTERNAL) nor exceed the parser limits on
 // arbitrary input.

@@ -22,7 +22,7 @@ func ParseXMP(data []byte) (*XMP, error) {
 func (x *XMP) Property(ns, local string) (value, prefix string, simple, ok bool) {
 	for _, n := range x.p.props {
 		if n.ns == ns && n.local == local {
-			return n.value, n.prefix, n.kind == xmpSimple, true
+			return n.value, n.prefix, n.isSimple(), true
 		}
 	}
 	return "", "", false, false
