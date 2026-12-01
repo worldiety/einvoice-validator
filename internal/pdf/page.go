@@ -1,6 +1,8 @@
 package pdf
 
 import (
+	"strconv"
+
 	"github.com/worldiety/einvoice-validator/internal/report"
 )
 
@@ -28,31 +30,9 @@ type Page struct {
 // Location returns a location string for findings, e.g. "page 3 (12 0 R)".
 func (p *Page) Location() string {
 	if p.Ref.IsZero() {
-		return "page " + itoa(p.Number)
+		return "page " + strconv.Itoa(p.Number)
 	}
-	return "page " + itoa(p.Number) + " (" + p.Ref.String() + ")"
-}
-
-func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	neg := n < 0
-	if neg {
-		n = -n
-	}
-	var b [20]byte
-	i := len(b)
-	for n > 0 {
-		i--
-		b[i] = byte('0' + n%10)
-		n /= 10
-	}
-	if neg {
-		i--
-		b[i] = '-'
-	}
-	return string(b[i:])
+	return "page " + strconv.Itoa(p.Number) + " (" + p.Ref.String() + ")"
 }
 
 // Pages returns the pages of the document in order. Loops in the page tree

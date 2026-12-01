@@ -435,25 +435,6 @@ func parseFDSelect(d []byte, off, n int) []byte {
 	return sel
 }
 
-// gidForCID maps a CID to a glyph index of a CID-keyed font.
-func (f *cffFont) gidForCID(cid int) int {
-	if !f.cidKeyed {
-		if cid < f.numGlyphs {
-			return cid
-		}
-		return -1
-	}
-	if cid == 0 {
-		return 0
-	}
-	for g, c := range f.charset {
-		if g > 0 && c == cid {
-			return g
-		}
-	}
-	return -1
-}
-
 // width returns the advance width of glyph gid in 1000 units per em.
 func (f *cffFont) width(gid int) (float64, bool) {
 	if gid < 0 || gid >= f.numGlyphs || len(f.fds) == 0 {
