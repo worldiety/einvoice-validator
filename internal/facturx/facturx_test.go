@@ -250,6 +250,7 @@ func TestAttachmentRules(t *testing.T) {
 		{"FX-ATTACHMENT-05", mod(func(d *fxDoc) { d.efDict = "/Subtype /text#2Fxml /Params <</ModDate (yesterday)>>" })},
 		{"FX-ATTACHMENT-06", mod(func(d *fxDoc) { d.efDict = "/Subtype /text#2Fxml /Filter /FlateDecode" })},
 		{"FX-ATTACHMENT-08", mod(func(d *fxDoc) { d.name = "Factur-X.xml" })},
+		{"FX-XMP-04", mod(func(d *fxDoc) { d.name = "xrechnung.xml" })},
 		{"FX-ATTACHMENT-09", mod(func(d *fxDoc) { d.inNames = false })},
 		{"FX-XML-01", mod(func(d *fxDoc) { d.xml = "<rsm:CrossIndustryInvoice" })},
 		{"FX-XML-02", mod(func(d *fxDoc) { d.xml = "<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\"/>" })},

@@ -116,6 +116,10 @@ func Check(data []byte, opts Options) (*Result, error) {
 	c := &checker{doc: doc, res: &Result{}}
 	c.checkMetadata()
 	c.findInvoice()
+	if inv, md := c.res.Invoice, c.res.Metadata; inv != nil && md.DocumentFileName != "" && md.DocumentFileName != inv.FileName {
+		c.add(report.Error, "FX-XMP-04", locOf(c.attachment.spec, inv.FileName),
+			"the XMP DocumentFileName %q differs from the name of the embedded invoice %q", md.DocumentFileName, inv.FileName)
+	}
 	c.checkInvoiceXML()
 	findings := c.res.Findings
 	if opts.PDFA {
