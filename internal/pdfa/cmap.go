@@ -161,7 +161,7 @@ const maxCMapMappings = 1 << 16
 // CMapParser: lists of code space ranges and CID mappings must hold the
 // announced number of entries of the expected token types, otherwise the
 // whole CMap is empty.
-func (c *checker) readCMapModel(data []byte, depth int) *cmapInfo {
+func readCMapModel(data []byte) *cmapInfo {
 	var toks []any
 	for op, err := range pdf.ContentOperations(data, 0) {
 		if err != nil {
@@ -416,7 +416,7 @@ func (c *checker) loadCMap(enc pdf.Object, data []byte, depth int) *cmapInfo {
 	case pdf.Name:
 		return predefinedCMap(string(e))
 	case *pdf.Stream:
-		m := c.readCMapModel(data, depth)
+		m := readCMapModel(data)
 		if u := e.Dict.Get("UseCMap"); u != nil && depth < 8 {
 			var used *cmapInfo
 			switch uv := c.resolve(u).(type) {
