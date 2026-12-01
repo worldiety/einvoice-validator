@@ -120,7 +120,7 @@ func (p *Pattern) DefaultPriority() float64 {
 		return 0.5
 	}
 	pp := p.alts[0]
-	if pp.root || pp.rootFunc || len(pp.steps) != 1 {
+	if pp.root || pp.rootFunc || pp.head != nil || len(pp.steps) != 1 {
 		return 0.5
 	}
 	s := pp.steps[0]
@@ -167,7 +167,22 @@ type patternStep struct {
 type pathPattern struct {
 	root     bool // starts with "/"
 	rootFunc bool // root()
-	steps    []patternStep
+	// head is a parenthesized pattern with predicates the path starts with
+	// (XSLT 3.0), as in "(/a | /b)[$p]/c".
+	head      *Pattern
+	headPreds []expr
+	steps     []patternStep
+}
+
+func (pp *pathPattern) matchHead(c *Context, n *dom.Node) (bool, error) {
+	ok, err := pp.head.Matches(c, n)
+	if err != nil || !ok {
+		return false, err
+	}
+	if len(pp.headPreds) == 0 {
+		return true, nil
+	}
+	return evalPatternPreds(c, []*dom.Node{n}, n, pp.headPreds)
 }
 
 // Matches reports whether the node matches the pattern.
@@ -183,6 +198,9 @@ func (p *Pattern) Matches(c *Context, n *dom.Node) (bool, error) {
 
 func (pp *pathPattern) matches(c *Context, n *dom.Node) (bool, error) {
 	if len(pp.steps) == 0 {
+		if pp.head != nil {
+			return pp.matchHead(c, n)
+		}
 		if pp.rootFunc {
 			return n.Parent() == nil, nil
 		}
@@ -225,6 +243,20 @@ func (pp *pathPattern) matchFrom(c *Context, n *dom.Node, i int) (bool, error) {
 	}
 	if i == 0 {
 		switch {
+		case pp.head != nil:
+			if !s.descendant {
+				if parent == nil {
+					return false, nil
+				}
+				return pp.matchHead(c, parent)
+			}
+			for a := parent; a != nil; a = a.Parent() {
+				ok, err := pp.matchHead(c, a)
+				if err != nil || ok {
+					return ok, err
+				}
+			}
+			return false, nil
 		case pp.root:
 			if s.descendant {
 				for a := parent; a != nil; a = a.Parent() {
@@ -307,6 +339,32 @@ func (p *parser) parsePathPattern() (*pathPattern, error) {
 		p.pos++
 		pp.root = true
 		descendant = true
+	case p.isSym("("):
+		p.pos++
+		inner, err := p.parsePattern()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expectSym(")"); err != nil {
+			return nil, err
+		}
+		pp.head = inner
+		for p.isSym("[") {
+			pred, err := p.parsePredicate()
+			if err != nil {
+				return nil, err
+			}
+			pp.headPreds = append(pp.headPreds, pred)
+		}
+		switch {
+		case p.isSym("/"):
+			p.pos++
+		case p.isSym("//"):
+			p.pos++
+			descendant = true
+		default:
+			return pp, nil
+		}
 	case p.isName("root") && p.peekN(1).kind == tSym && p.peekN(1).val == "(" && p.peekN(2).kind == tSym && p.peekN(2).val == ")":
 		p.pos += 3
 		pp.rootFunc = true
