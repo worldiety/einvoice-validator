@@ -68,7 +68,9 @@ func TestMutations(t *testing.T) {
 		{"not well-formed", "</rsm:CrossIndustryInvoice>", "", false, "", "XML-WELLFORMED", einvoice.Error},
 		{"unknown specification", xr, "urn:example:unknown", false, "", "SCENARIO", einvoice.Error},
 		{"plain EN 16931", xr, "urn:cen.eu:en16931:2017", true, "EN16931 (CII)", "", 0},
-		{"Factur-X BASIC", xr, "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic", true, "Factur-X 1.09.2 BASIC", "", 0},
+		{"Factur-X EXTENDED", xr, "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended", true, "Factur-X 1.09.2 EXTENDED", "", 0},
+		{"Factur-X BASIC rejects EN 16931 elements", xr, "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic", false, "Factur-X 1.09.2 BASIC", "cvc-complex-type.2.4.a", einvoice.Error},
+		{"schema violation", "<ram:BuyerReference>", "<ram:Unknown/><ram:BuyerReference>", false, "EN16931 XRechnung (CII)", "cvc-complex-type.2.4.a", einvoice.Error},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
