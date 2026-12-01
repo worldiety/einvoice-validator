@@ -13,8 +13,9 @@ XPath 2.0 / XSLT 2.0 engine, XML Schema validator and PDF reader.
 |---|---|
 | XRechnung 3.0 (UBL Invoice, UBL CreditNote, CII), incl. Extension and CVD | the KoSIT validator configuration 2026-08-31 exactly as the KoSIT validator runs it: scenario selection by `match` expression, XML Schema (UBL 2.1, UN/CEFACT CII D16B), CEN EN 16931 Schematron 1.3.16 and XRechnung Schematron 2.6.0, `customLevel` overrides, acceptance |
 | EN 16931 CII and UBL (`urn:cen.eu:en16931:2017`) | the KoSIT scenarios "EN16931 (CII / UBL Invoice / UBL CreditNote)" |
-| Factur-X / ZUGFeRD CII XML (MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED) | the XML Schema and the Schematron of the profile (Factur-X 1.09.2 / ZUGFeRD 2.5, as shipped by Mustang 2.26.0) |
+| Factur-X / ZUGFeRD CII XML (MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED) | the XML Schema and the Schematron of the profile (Factur-X 1.09.2 / ZUGFeRD 2.5, as shipped by Mustang 2.26.0); for BASIC and EN 16931 also the CEN EN 16931 Schematron and, as information, the XRechnung Schematron, as Mustang does |
 | ZUGFeRD / Factur-X PDF | PDF/A-3b conformance (the 146 rules of the veraPDF PDF/A-3b profile, numbered as veraPDF numbers them), the embedded invoice (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), its file specification, MIME type and `/AFRelationship`, the Factur-X XMP metadata and its PDF/A extension schema, the consistency of XMP profile and invoice profile, and the embedded XML with the rules of its profile (as Mustang does; an embedded XRechnung with the KoSIT XRechnung scenario) |
+| every XML invoice with lines (CII and UBL) | Mustang's recalculation of the totals: each line from quantity, net price, basis quantity and its allowances and charges, the document level allowances and charges, the VAT per category and rate, prepaid and rounding amounts, compared with the stated amount due; and the totals of GROUP lines of sub invoice lines. Differences are warnings, as in Mustang |
 
 ## Usage
 
@@ -41,8 +42,8 @@ use. The rule sets are compiled lazily on first use and shared; a typical
 invoice validates in a few milliseconds.
 
 A report is valid when no finding has severity `Error`. Findings carry their
-source (`xml`, `schema`, `schematron`, `pdf`, `pdfa`, `facturx`), the rule
-id, the message, the location (XPath or PDF object) and, for XML findings,
+source (`xml`, `schema`, `schematron`, `calculation`, `pdf`, `pdfa`,
+`facturx`), the rule id, the message, the location (XPath or PDF object) and, for XML findings,
 the line and column in the document.
 
 ### Command line
@@ -52,6 +53,7 @@ go install github.com/worldiety/einvoice-validator/cmd/einvoice-validate@latest
 einvoice-validate invoice.xml rechnung.pdf
 einvoice-validate -format json -min-severity warning invoice.xml
 einvoice-validate -extract factur-x.xml rechnung.pdf   # write the embedded XML
+einvoice-validate -skip-calculation invoice.xml          # KoSIT findings only
 einvoice-validate -versions
 ```
 
@@ -69,8 +71,9 @@ usage error, unreadable file or internal error.
                              │ embedded XML
  XML ──► internal/dom ───────┴──► scenario / profile selection
                                    ├─► internal/xsd     XML Schema 1.0
-                                   └─► internal/xslt    compiled Schematron (XSLT 2.0)
-                                         └─ internal/xpath  XPath 2.0, exact decimals
+                                   ├─► internal/xslt    compiled Schematron (XSLT 2.0)
+                                   │     └─ internal/xpath  XPath 2.0, exact decimals
+                                   └─► internal/calc    Mustang's recalculation of the totals
 ```
 
 - **Official artefacts, unchanged.** `rules/` vendors the KoSIT XRechnung
@@ -85,6 +88,13 @@ usage error, unreadable file or internal error.
   `UntypedNumericComparer`, the error handling of `and`/`or`, template
   priorities, `xsl:next-match`, temporary trees and the XSLT 3.0 patterns
   SchXslt emits.
+- **Mustang's arithmetic, ported.** `internal/calc` reproduces Mustang's
+  importer and calculators (`ZUGFeRDInvoiceImporter`, `LineCalculator`,
+  `TransactionCalculator`) with exact decimals and Mustang's rounding:
+  line net amounts and the VAT per category and rate are rounded half up
+  to two decimals, the amounts are compared as strings. It is the only
+  check not driven by an official artefact, because Mustang's check is
+  code, not a rule file.
 - **Loud refusal.** Constructs outside the implemented XSLT subset are
   refused when a stylesheet is loaded; dynamic errors of the rules (for
   example `xs:decimal('1,5')`) are reported as errors, as the KoSIT
@@ -99,6 +109,7 @@ usage error, unreadable file or internal error.
 | SchXslt execution | cross-check of the KoSIT compilation (CEN 1.3.16) against the Saxon-verified ISO compilation (CEN 1.3.17) on the corpus | differences only where the rules changed between the releases |
 | XML Schema validation | xmllint (libxml2 2.9.13) on 497 committed cases (corpus documents, synthetic e-invoices, mutations) and 2883 corpus documents during development | same verdict everywhere except 21 documented cases in which libxml2 departs from XML Schema 1.0 (`internal/xsd/testdata/disagreements.tsv`) |
 | Factur-X / ZUGFeRD rules | the official ZUGFeRD 2.5.2 example XMLs of all profiles and the test files of the Mustang validator | MINIMUM to EXTENDED examples valid; verdicts as Mustang's own tests expect (`MUSTANG_REPO=… go test -run TestMustangResources`) |
+| Recalculation of the totals | Mustang's own tests of its arithmetic check (`XMLValidatorTest`: wrong totals, rounding difference, line hierarchy, disabled check) | the same number of warnings as Mustang's tests expect in all 6 cases (`MUSTANG_REPO=… go test -run TestMustangArithmetics`); the 42 real-world wokoda invoices without warning, with Mustang's BR-DE-21 notice on the ZUGFeRD PDFs only |
 | PDF/A-3b | the veraPDF test corpus (PDF/A-2b and PDF/A-3b, 988 files designed to pass or fail one clause each) and PDF/A-3b files produced by typst | all 612 fail files flagged (584 under their own clause, 28 only under a related clause), none of the 376 pass files flagged; 106 of the 146 rules are exercised by the corpus, all 146 by synthetic per-rule cases (133 fully, 13 partially implemented, see `internal/pdfa/coverage.go`) |
 
 ```sh
@@ -106,7 +117,7 @@ go test ./...                                   # everything that needs no exter
 EINVOICE_REF_CORPUS=/path/to/einvoice-validator go test ./internal/xslt/   # the full Saxon oracle
 go test ./internal/xsd -run TestXmllint         # compare with xmllint, if installed
 VERAPDF_CORPUS=/path/to/veraPDF-corpus go test ./internal/pdfa -run TestVeraPDFCorpus
-MUSTANG_REPO=/path/to/mustangproject go test -run TestMustangResources .
+MUSTANG_REPO=/path/to/mustangproject go test -run 'TestMustang' .
 ```
 
 Java, xmllint and Saxon are never needed to build, run or test the
@@ -140,7 +151,9 @@ func TestInvoiceAcceptance(t *testing.T) {
 ```
 
 `Report.Findings` lists warnings and information too, so a test can be as
-strict as it wants (for example: fail on any finding).
+strict as it wants: for example, fail on every finding except the
+information BR-DE-21, which Mustang and this validator report for every
+ZUGFeRD BASIC or EN 16931 invoice that is not an XRechnung.
 
 Differences to the Java tools worth knowing:
 
@@ -149,9 +162,17 @@ Differences to the Java tools worth knowing:
   Factur-X 1.09.2 / ZUGFeRD 2.5.
 - PDF/A errors make a PDF invalid (Mustang reports them but may still sum up
   a file as valid).
-- Mustang's additional, non-normative checks (its own recalculation of the
-  totals, XRechnung hints such as BR-DE-21 for ZUGFeRD files) are not
-  reproduced.
+- The recalculation and the XRechnung notices follow Mustang, so they are
+  stricter than the KoSIT validator: invoices that use the rounding
+  tolerance of the CEN rules get a warning (8 of the 86 documents of the
+  XRechnung test suite differ by one to three cents, and one uses the
+  third-party payments of the XRechnung extension, which Mustang does not
+  know). The documents stay valid; `Options.SkipCalculation` gives the
+  KoSIT findings only.
+- A standalone XML with the specification identifier
+  `urn:cen.eu:en16931:2017` is validated as the KoSIT validator does (CEN
+  rules only); the XML of a PDF with the Factur-X rules, as Mustang does.
+- The French EXTENDED-CTC-FR profile and Order-X are not supported.
 - The PDF/A checks re-implement the veraPDF profile; their agreement with
   veraPDF was measured on the veraPDF corpus, not by running veraPDF.
 
