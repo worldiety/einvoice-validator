@@ -114,6 +114,16 @@ func Validate(ctx context.Context, data []byte) (*Report, error) {
 	return defaultValidator.Validate(ctx, data)
 }
 
+// ValidatePDF validates a ZUGFeRD / Factur-X PDF with the default options.
+func ValidatePDF(ctx context.Context, data []byte) (*Report, error) {
+	return defaultValidator.ValidatePDF(ctx, data)
+}
+
+// ValidateXML validates an XML invoice with the default options.
+func ValidateXML(ctx context.Context, data []byte) (*Report, error) {
+	return defaultValidator.ValidateXML(ctx, data)
+}
+
 // PDFInfo describes a ZUGFeRD / Factur-X PDF.
 type PDFInfo struct {
 	// AttachmentName is the file name of the embedded invoice.
