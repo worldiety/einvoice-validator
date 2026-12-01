@@ -1,0 +1,30 @@
+// Package pdfa checks PDF files for conformance with PDF/A-3b (ISO
+// 19005-3:2012, level B).
+//
+// The checklist is the veraPDF PDF/A-3b validation profile
+// (https://github.com/veraPDF/veraPDF-validation-profiles, PDF_A/PDFA-3B.xml).
+// Findings carry the veraPDF rule ID "<clause>-<testNumber>" (for example
+// "6.1.2-1"), severity [report.Error], a message based on the rule
+// description and a location such as "12 0 R" or "page 1 (3 0 R)".
+//
+// [Rules] lists all 146 rules of the profile; [Rule.Coverage] tells for
+// each rule whether it is implemented, partially implemented (with a note
+// on what is not covered) or not implemented. The package does not claim
+// parity with veraPDF: the rules are re-implemented from the profile and
+// the PDF/A specification, and their agreement with veraPDF was measured
+// against the veraPDF test corpus (see TestVeraPDFCorpus), not against
+// veraPDF itself.
+//
+// Where veraPDF's semantics are not obvious from the profile, the checks
+// follow veraPDF's behaviour as documented in its corpus, notably:
+// colour spaces are checked when they are used for painting (including
+// the initial DeviceGray), resources inherited from the page tree count
+// as not explicitly associated (6.2.2-2), and the fill overprint flag is
+// taken from the op entry only (6.2.4.2-2).
+//
+// Besides the PDF/A rules, the package reports differences between the
+// document information dictionary and the XMP metadata as warnings with
+// the rule ID [RuleInfoXMP]; ISO 19005-3 does not require this
+// consistency. Findings of the PDF parser (source [report.SourcePDF]) are
+// appended to the result of [Check].
+package pdfa

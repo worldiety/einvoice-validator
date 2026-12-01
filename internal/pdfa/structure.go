@@ -48,10 +48,13 @@ func (c *checker) checkFileStructure() {
 			c.fail("6.1.4-2", locOffset(s.Offset), "")
 		}
 	}
-	if n := len(c.doc.ObjectNumbers()); n > 8388607 {
+	if n := len(c.doc.ObjectNumbers()); n > maxIndirectObjects {
 		c.fail("6.1.13-7", "file", "%d indirect objects", n)
 	}
 }
+
+// maxIndirectObjects is the limit of 6.1.13-7; a variable for tests.
+var maxIndirectObjects = 8388607
 
 func locOffset(off int64) string {
 	return "offset " + itoa(int(off))
