@@ -82,7 +82,7 @@ func (c *checker) checkSignature(d pdf.Dict, l string) {
 		v[i], _ = pdf.AsInt(c.resolve(br[i]))
 	}
 	if ok {
-		ok = v[0] == 0 && v[1] > 0 && v[2] > v[1] && v[3] >= 0 && v[2] <= int64(len(data)) && v[1] < int64(len(data))
+		ok = v[0] == 0 && v[1] > 0 && v[2] >= v[1]+2 && v[3] >= 0 && v[2] <= int64(len(data)) && v[1] < int64(len(data))
 	}
 	if ok {
 		// the gap must be exactly the hexadecimal Contents string

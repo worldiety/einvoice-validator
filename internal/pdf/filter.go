@@ -186,6 +186,12 @@ func applyPredictor(data []byte, params Dict, limit int64, resolve func(Object) 
 	}
 	bpp := int((colors*bpc + 7) / 8)
 	rowLen := int((colors*bpc*columns + 7) / 8)
+	// rows longer than the data only produce one partial row; do not
+	// allocate for the declared size
+	rowLen = min(rowLen, len(data))
+	if rowLen < 1 {
+		return data, nil
+	}
 	if pred == 2 {
 		if bpc != 8 {
 			// only the common 8 bit case is supported for TIFF predictors

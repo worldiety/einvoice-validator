@@ -347,6 +347,17 @@ func TestHybridFile(t *testing.T) {
 	}
 }
 
+func TestHugePredictorColumns(t *testing.T) {
+	f := simpleFile()
+	n := f.AddFlateStream("<</DecodeParms <</Predictor 12 /Colors 64 /BitsPerComponent 16 /Columns 16000000>>>>", []byte{2, 1, 2, 3})
+	d := open(t, f.Bytes())
+	ind, _ := d.Indirect(n)
+	got, err := d.Decode(ind.Object.(*pdf.Stream))
+	if err != nil || !bytes.Equal(got, []byte{1, 2, 3}) {
+		t.Errorf("%v %v", got, err)
+	}
+}
+
 func TestStreamLimit(t *testing.T) {
 	f := simpleFile()
 	n := f.AddFlateStream("<<>>", bytes.Repeat([]byte("a"), 1<<20))
