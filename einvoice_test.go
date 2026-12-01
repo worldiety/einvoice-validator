@@ -104,3 +104,33 @@ func TestMutations(t *testing.T) {
 		})
 	}
 }
+
+func BenchmarkValidateXRechnungCII(b *testing.B) {
+	data, err := os.ReadFile("testdata/xrechnung-testsuite/instances/standard/01.01a-INVOICE_uncefact.xml")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := einvoice.Validate(b.Context(), data); err != nil { // warm up the rule sets
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := einvoice.Validate(b.Context(), data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+func BenchmarkValidateXRechnungUBL(b *testing.B) {
+	data, err := os.ReadFile("testdata/xrechnung-testsuite/instances/standard/01.01a-INVOICE_ubl.xml")
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err := einvoice.Validate(b.Context(), data); err != nil {
+		b.Fatal(err)
+	}
+	for b.Loop() {
+		if _, err := einvoice.Validate(b.Context(), data); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
