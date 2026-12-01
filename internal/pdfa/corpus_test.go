@@ -122,6 +122,9 @@ func TestVeraPDFCorpus(t *testing.T) {
 				extra = crossClause[m[1]+"-t"+m[2]].rules
 			}
 			for _, f := range findings {
+				if f.RuleID == "PDFA-INTERNAL" || f.RuleID == "PDFA-LIMIT" {
+					problems = append(problems, fmt.Sprintf("%s: %v", name, f))
+				}
 				if f.Source == report.SourcePDFA && f.Severity == report.Error &&
 					(strings.HasPrefix(f.RuleID, clause+"-") || slices.Contains(extra, f.RuleID)) {
 					hit = append(hit, f.RuleID)

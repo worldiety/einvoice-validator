@@ -42,6 +42,11 @@ func (c *checker) showGlyphs(f *fontInfo, data []byte, tr int64, l string) {
 		if f.checkedCodes[key] {
 			continue
 		}
+		if c.glyphBudget <= 0 {
+			c.limitReached("2 million glyph checks")
+			return
+		}
+		c.glyphBudget--
 		f.checkedCodes[key] = true
 		c.checkGlyph(f, target, code, rendered, l)
 	}
@@ -509,7 +514,8 @@ func (c *checker) checkSubsetSets(f *fontInfo) {
 				return
 			}
 		}
-		for cid := 1; cid < len(bits)*8; cid++ {
+		// CIDs are at most 65535 (6.1.13-10)
+		for cid := 1; cid < min(len(bits)*8, 1<<16); cid++ {
 			if has(cid) && !contains(cid) {
 				c.fail("6.2.11.4.2-2", f.loc, "the CIDSet lists CID %d, which is not in the font program", cid)
 				return

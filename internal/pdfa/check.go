@@ -81,6 +81,10 @@ type checker struct {
 	reported map[string]bool
 	icc      map[pdf.Ref]iccResult
 
+	// budgets bounding the work on hostile input
+	opBudget, glyphBudget int
+	limitReported         bool
+
 	// outputCS is the colour space of the destination profile of the
 	// PDF/A output intent ("RGB ", "CMYK", "GRAY", …); hasOutputIntent
 	// reports whether a GTS_PDFA1 output intent exists.
@@ -107,6 +111,8 @@ func newChecker(doc *pdf.Document, opts Options) *checker {
 		allowed:        map[string]bool{},
 		reported:       map[string]bool{},
 		icc:            map[pdf.Ref]iccResult{},
+		opBudget:       maxContentOperators,
+		glyphBudget:    maxGlyphChecks,
 		scannedStreams: map[pdf.Ref]bool{},
 		checkedFonts:   map[any]*fontInfo{},
 		checkedImages:  map[pdf.Ref]bool{},
@@ -122,6 +128,26 @@ func newChecker(doc *pdf.Document, opts Options) *checker {
 		}
 	}
 	return c
+}
+
+// Work limits of the content checks.
+const (
+	maxContentOperators = 20_000_000
+	maxGlyphChecks      = 2_000_000
+)
+
+// limitReached reports once that a work limit stopped the checks.
+func (c *checker) limitReached(what string) {
+	if c.limitReported {
+		return
+	}
+	c.limitReported = true
+	c.findings = append(c.findings, report.Finding{
+		Source:   report.SourcePDFA,
+		Severity: report.Warning,
+		RuleID:   "PDFA-LIMIT",
+		Message:  "the checks were stopped after " + what + "; the results are incomplete",
+	})
 }
 
 // runGroup runs a check group. A panic caused by unexpected input is

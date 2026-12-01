@@ -136,6 +136,11 @@ func (s *contentScan) scan(data []byte) {
 		if err != nil {
 			break
 		}
+		if s.c.opBudget <= 0 {
+			s.c.limitReached("20 million content stream operators")
+			break
+		}
+		s.c.opBudget--
 		args := op.Operands
 		for _, a := range args {
 			s.c.walkSyntax(a, s.loc, 0)

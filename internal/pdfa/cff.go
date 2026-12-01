@@ -21,6 +21,8 @@ type cffFont struct {
 	strings        [][]byte
 	encodingOffset int
 	nameToGID      map[string]int
+	nameList       []string
+	allNamesKnown  bool
 }
 
 // glyphName returns the name of glyph gid of a name-keyed font; ok is
@@ -43,17 +45,19 @@ func (f *cffFont) glyphName(gid int) (string, bool) {
 // names returns the glyph names of a name-keyed font and whether all of
 // them are known.
 func (f *cffFont) names() ([]string, bool) {
-	var res []string
-	all := true
-	for g := range f.numGlyphs {
-		n, ok := f.glyphName(g)
-		if !ok {
-			all = false
-			continue
+	if f.nameList == nil {
+		f.allNamesKnown = true
+		f.nameList = []string{}
+		for g := range f.numGlyphs {
+			n, ok := f.glyphName(g)
+			if !ok {
+				f.allNamesKnown = false
+				continue
+			}
+			f.nameList = append(f.nameList, n)
 		}
-		res = append(res, n)
 	}
-	return res, all
+	return f.nameList, f.allNamesKnown
 }
 
 // gidForName maps a glyph name of a name-keyed font to its glyph index,

@@ -159,6 +159,9 @@ type objStm struct {
 	offs  []int
 	data  []byte
 	first int
+	// index maps object numbers to positions; built on the first lookup
+	// whose xref index does not match
+	index map[int]int
 }
 
 // Open parses the structure of a PDF file: header, cross-reference
@@ -1042,8 +1045,16 @@ func (d *Document) loadFromObjStm(num, stmNum, index int) (*Indirect, error) {
 	}
 	i := index
 	if i < 0 || i >= len(os.nums) || os.nums[i] != num {
-		i = slices.Index(os.nums, num)
-		if i < 0 {
+		if os.index == nil {
+			os.index = make(map[int]int, len(os.nums))
+			for j, n := range os.nums {
+				if _, dup := os.index[n]; !dup {
+					os.index[n] = j
+				}
+			}
+		}
+		var ok bool
+		if i, ok = os.index[num]; !ok {
 			return nil, fmt.Errorf("object %d not found in object stream %d", num, stmNum)
 		}
 	}

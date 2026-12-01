@@ -34,7 +34,7 @@ type Coverage struct {
 // implemented. All other rules of [Rules] that a check group reports are
 // implemented; a test keeps this table consistent with the check groups.
 var coverageNotes = map[string]Coverage{
-	"6.2.2-2":      {Partial, "detects named resources of form XObjects, patterns, Type 3 glyphs and appearance streams without own Resources that resolve only in the enclosing resources"},
+	"6.2.2-2":      {Partial, "detects named resources that are used by a content stream without own Resources and resolve only through inheritance: page resources from the page tree, and resources of the enclosing stream for form XObjects, patterns, Type 3 glyphs and appearance streams; unused resources are not considered"},
 	"6.2.10-2":     {Partial, "transparency is detected from the content actually painted (ExtGState CA/ca/SMask/BM, images with SMask, transparency groups), not from unused resources"},
 	"6.2.11.4.1-2": {Partial, "glyph lookup in Type 1 (CharStrings), CFF (charset; name-keyed fonts only if all glyph names are ISOAdobe or custom strings) and TrueType programs (cmap per ISO 32000-1, 9.6.6.4, glyph index below numGlyphs); empty TrueType outlines count as present; OpenType fonts with CFF outlines in simple fonts use the CFF charset"},
 	"6.2.11.4.2-1": {Partial, "CharSet strings are compared with Type 1 CharStrings and name-keyed CFF charsets; CFF fonts using expert standard strings are skipped"},

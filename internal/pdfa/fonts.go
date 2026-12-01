@@ -397,6 +397,10 @@ func predefinedCMap(name string) *cmapInfo {
 	return &cmapInfo{unknown: true}
 }
 
+// maxCMapRanges bounds the CID mappings kept per CMap; the maximum CID
+// (6.1.13-10) is computed over all of them.
+const maxCMapRanges = 10000
+
 // parseCMap reads the code space ranges, CID mappings, WMode and usecmap
 // of an embedded CMap.
 func parseCMap(data []byte) *cmapInfo {
@@ -421,7 +425,9 @@ func parseCMap(data []byte) *cmapInfo {
 				hi, _ := a[i+1].(pdf.String)
 				cid, _ := pdf.AsInt(a[i+2])
 				r := cidRange{lo: beUint(lo.Value), hi: beUint(hi.Value), n: len(lo.Value), cid: cid}
-				info.ranges = append(info.ranges, r)
+				if len(info.ranges) < maxCMapRanges {
+					info.ranges = append(info.ranges, r)
+				}
 				if top := cid + int64(r.hi) - int64(r.lo); top > info.maxCID {
 					info.maxCID = top
 				}
@@ -434,7 +440,9 @@ func parseCMap(data []byte) *cmapInfo {
 				code, _ := a[i].(pdf.String)
 				cid, _ := pdf.AsInt(a[i+1])
 				v := beUint(code.Value)
-				info.ranges = append(info.ranges, cidRange{lo: v, hi: v, n: len(code.Value), cid: cid})
+				if len(info.ranges) < maxCMapRanges {
+					info.ranges = append(info.ranges, cidRange{lo: v, hi: v, n: len(code.Value), cid: cid})
+				}
 				if cid > info.maxCID {
 					info.maxCID = cid
 				}

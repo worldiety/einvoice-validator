@@ -171,13 +171,25 @@ func (cm *ttCmap) lookup(code uint32) int {
 		startOff := endOff + segX2 + 2
 		deltaOff := startOff + segX2
 		rangeOff := deltaOff + segX2
-		for i := range segs {
-			end, ok := u16(d, endOff+2*i)
+		// the segments are sorted by end code: binary search for the
+		// first segment ending at or after code
+		lo, hi := 0, segs
+		for lo < hi {
+			mid := (lo + hi) / 2
+			end, ok := u16(d, endOff+2*mid)
 			if !ok {
 				return 0
 			}
-			if code > uint32(end) {
-				continue
+			if uint32(end) < code {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if i := lo; i < segs {
+			end, ok := u16(d, endOff+2*i)
+			if !ok || code > uint32(end) {
+				return 0
 			}
 			start, _ := u16(d, startOff+2*i)
 			if code < uint32(start) {
@@ -203,15 +215,21 @@ func (cm *ttCmap) lookup(code uint32) int {
 		}
 	case 12:
 		n, _ := u32(d, 12)
-		for i := range min(n, 1<<20) {
-			rec := 16 + 12*int(i)
-			s, ok1 := u32(d, rec)
-			e, ok2 := u32(d, rec+4)
-			g, ok3 := u32(d, rec+8)
-			if !ok1 || !ok2 || !ok3 {
-				return 0
-			}
-			if code >= s && code <= e {
+		n = min(n, uint32(max(0, len(d)-16)/12))
+		// the groups are sorted by start code
+		lo, hi := 0, int(n)
+		for lo < hi {
+			mid := (lo + hi) / 2
+			rec := 16 + 12*mid
+			s, _ := u32(d, rec)
+			e, _ := u32(d, rec+4)
+			switch {
+			case code < s:
+				hi = mid
+			case code > e:
+				lo = mid + 1
+			default:
+				g, _ := u32(d, rec+8)
 				return int(g + code - s)
 			}
 		}
