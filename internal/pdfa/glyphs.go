@@ -4,7 +4,6 @@ import (
 	"math"
 	"regexp"
 	"slices"
-	"strings"
 
 	"github.com/worldiety/einvoice-validator/internal/pdf"
 )
@@ -28,13 +27,7 @@ func (c *checker) showGlyphs(f *fontInfo, data []byte, tr int64, l string) {
 		}
 	}
 	c.loadProgram(target)
-	for code, valid := range f.codes(data) {
-		if !valid {
-			if rendered && target.embedded() {
-				c.fail("6.2.11.4.1-2", l, "the string shown with font %s ends with an incomplete character code", target.loc)
-			}
-			continue
-		}
+	for code := range f.codes(data) {
 		key := code
 		if rendered {
 			key |= 1 << 31
@@ -52,13 +45,13 @@ func (c *checker) showGlyphs(f *fontInfo, data []byte, tr int64, l string) {
 	}
 }
 
-// codes iterates the character codes of a string. Bytes that do not form
-// a complete code of the CMap are reported as invalid.
-func (f *fontInfo) codes(data []byte) func(func(uint32, bool) bool) {
-	return func(yield func(uint32, bool) bool) {
+// codes iterates the character codes of a string like veraPDF: one byte
+// per code for simple fonts, CMap.getCodeFromStream for composite fonts.
+func (f *fontInfo) codes(data []byte) func(func(uint32) bool) {
+	return func(yield func(uint32) bool) {
 		if f.subtype != "Type0" {
 			for _, b := range data {
-				if !yield(uint32(b), true) {
+				if !yield(uint32(b)) {
 					return
 				}
 			}
@@ -70,297 +63,425 @@ func (f *fontInfo) codes(data []byte) func(func(uint32, bool) bool) {
 		for len(data) > 0 {
 			code, n := f.cmap.next(data)
 			if n <= 0 {
-				yield(0, false)
 				return
 			}
 			data = data[n:]
-			if !yield(code, true) {
+			if !yield(code) {
 				return
 			}
 		}
 	}
 }
 
-// glyphRef is the glyph a character code selects.
-type glyphRef struct {
-	notdef  bool
-	known   bool // presence could be determined
-	present bool
-	// width from the font program in 1000 units per em
-	progWidth float64
-	hasWidth  bool
+// glyphFacts are the properties veraPDF's GFGlyph computes for a
+// character code; the known flags are false where veraPDF has null, which
+// skips the rule.
+type glyphFacts struct {
+	name                 string
+	hasName              bool
+	present              bool
+	presentKnown         bool
+	progWidth, dictWidth float64
+	widthKnown           bool
 }
 
 func (c *checker) checkGlyph(f, target *fontInfo, code uint32, rendered bool, l string) {
-	var g glyphRef
-	var dictWidth float64
-	hasDictWidth := false
-	switch f.subtype {
-	case "Type0":
-		cid, ok := f.cmap.cid(code)
-		if !ok {
-			return
-		}
-		g = c.cidGlyph(target, cid)
-		dictWidth, hasDictWidth = c.cidWidth(target, cid), true
-	case "Type1", "MMType1", "TrueType":
-		g = c.simpleGlyph(f, code)
-		dictWidth, hasDictWidth = c.simpleWidth(f, code)
-	case "Type3":
-		if rendered {
-			c.checkType3Width(f, code, l)
-		}
-		return
-	default:
-		return
-	}
-	if g.notdef {
+	g := c.glyphFacts(f, target, code)
+	// 6.2.11.8-1: name != ".notdef", in every rendering mode
+	if g.hasName && g.name == ".notdef" {
 		c.fail("6.2.11.8-1", l, "character code %d of font %s refers to .notdef", code, target.loc)
-		// veraPDF does not count .notdef as a glyph of TrueType programs
-		if rendered && target.tt != nil {
-			c.fail("6.2.11.4.1-2", l, "font %s has no glyph for character code %d", target.loc, code)
-		}
+	}
+	if !rendered {
 		return
 	}
-	if !rendered || !target.embedded() {
-		return
-	}
-	if g.known && !g.present {
+	if g.presentKnown && !g.present {
 		c.fail("6.2.11.4.1-2", l, "font %s has no glyph for character code %d", target.loc, code)
-		return
 	}
-	if g.hasWidth && hasDictWidth && math.Abs(g.progWidth-dictWidth) > 1 {
-		c.fail("6.2.11.5-1", l, "glyph for code %d of font %s: width %g in the font dictionary, %g in the font program", code, target.loc, dictWidth, g.progWidth)
+	if g.widthKnown && math.Abs(g.progWidth-g.dictWidth) > 1 {
+		c.fail("6.2.11.5-1", l, "glyph for code %d of font %s: width %g in the font dictionary, %g in the font program", code, target.loc, g.dictWidth, g.progWidth)
 	}
 }
 
-// cidGlyph resolves a CID of a CIDFont.
-func (c *checker) cidGlyph(f *fontInfo, cid int) glyphRef {
-	if cid == 0 {
-		return glyphRef{notdef: true}
-	}
-	var g glyphRef
-	switch {
-	case f.tt != nil:
-		gid := c.cidToGID(f, cid)
-		g.known = true
-		g.present = gid > 0 && f.tt.validGID(gid)
-		if g.present {
-			g.progWidth, g.hasWidth = f.tt.advance(gid)
+// glyphFacts mirrors the constructor of GFGlyph.
+func (c *checker) glyphFacts(f, target *fontInfo, code uint32) glyphFacts {
+	var g glyphFacts
+	switch f.subtype {
+	case "Type3":
+		n, ok := c.pdfEncodingName(f.dict, int(code))
+		g.name, g.hasName = n, ok
+		proc := c.dict(f.dict.Get("CharProcs")).Get(pdf.Name(n))
+		g.present, g.presentKnown = ok && proc != nil && !pdf.IsNull(c.resolve(proc)), true
+		w := -1.0
+		if st := c.stream(proc); ok && st != nil {
+			w = c.type3Width(proc)
 		}
-	case f.cff != nil:
-		gid := c.cffGIDForCID(f, cid)
-		g.known = true
-		g.present = gid > 0
-		if g.present {
-			g.progWidth, g.hasWidth = f.cff.width(gid)
+		if w == -1 {
+			w = c.missingWidth(f)
 		}
-	}
-	return g
-}
-
-// simpleGlyph resolves a code of a simple font.
-func (c *checker) simpleGlyph(f *fontInfo, code uint32) glyphRef {
-	var g glyphRef
-	if f.subtype == "TrueType" && f.symbolic {
-		if f.tt == nil {
-			return g
-		}
-		gid := c.symbolicGID(f.tt, code)
-		g.known = true
-		g.present = gid > 0 && f.tt.validGID(gid)
-		if g.present {
-			g.progWidth, g.hasWidth = f.tt.advance(gid)
-		}
-		return g
-	}
-	name, ok := c.simpleGlyphName(f, code)
-	if !ok {
-		return g
-	}
-	if name == "" || name == ".notdef" {
-		return glyphRef{notdef: true}
-	}
-	switch {
-	case f.tt != nil:
-		gid := c.trueTypeGIDForName(f.tt, name)
-		g.known = true
-		g.present = gid > 0 && f.tt.validGID(gid)
-		if g.present {
-			g.progWidth, g.hasWidth = f.tt.advance(gid)
-		}
-	case f.t1 != nil:
-		w, present := f.t1.widths[name]
-		g.known, g.present = true, present
-		if present && w >= 0 {
-			g.progWidth, g.hasWidth = w, true
-		}
-	case f.cff != nil && !f.cff.cidKeyed:
-		if _, all := f.cff.names(); !all {
-			return g
-		}
-		gid := f.cff.gidForName(name)
-		g.known = true
-		g.present = gid > 0
-		if g.present {
-			g.progWidth, g.hasWidth = f.cff.width(gid)
-		}
-	}
-	return g
-}
-
-func (c *checker) symbolicGID(tt *trueType, code uint32) int {
-	if cm := tt.cmap(3, 0); cm != nil {
-		for _, hi := range []uint32{0, 0xF000, 0xF100, 0xF200} {
-			if g := cm.lookup(hi + code); g != 0 {
-				return g
+		dw, _ := c.simpleDictWidth(f, code)
+		g.progWidth, g.dictWidth, g.widthKnown = w, dw, true
+	case "Type1", "MMType1", "TrueType":
+		n, hasN := c.pdfEncodingName(f.dict, int(code))
+		g.name, g.hasName = n, hasN
+		if f.subtype == "TrueType" {
+			if f.symbolic {
+				g.name, g.hasName = "", false
+			}
+			if !g.hasName {
+				switch {
+				case f.progExists:
+					if gn, ok := c.ttGlyphName(f, code); ok {
+						g.name, g.hasName = gn, true
+					} else if !c.ttContainsCode(f, code) {
+						g.name, g.hasName = ".notdef", true
+					}
+				case code == 0:
+					g.name, g.hasName = ".notdef", true
+				}
 			}
 		}
-		return 0
+		if !f.progOK {
+			return g
+		}
+		w := -1.0
+		switch {
+		case f.tt != nil:
+			g.present = c.ttContainsCode(f, code)
+			w = c.ttWidth(f, code)
+		case f.t1 != nil:
+			name, ok := n, hasN
+			if !ok {
+				name, ok = f.t1.glyph(int(code))
+			}
+			g.present = ok && f.t1.hasGlyph(name)
+			if v, has := f.t1.widths[name]; ok && has {
+				w = v
+			}
+		case f.cff != nil:
+			if hasN {
+				g.present = f.cff.hasName(n)
+				w = f.cff.widthByName(n)
+			} else {
+				g.present = f.cff.hasName(f.cff.builtinName(int(code)))
+				w = f.cff.widthByCode(int(code))
+			}
+		}
+		g.present = g.present || code == 0
+		g.presentKnown = true
+		if w == -1 {
+			w = c.missingWidth(f)
+		}
+		dw, _ := c.simpleDictWidth(f, code)
+		g.progWidth, g.dictWidth, g.widthKnown = w, dw, true
+	case "Type0":
+		cid, mapped := f.cmap.cid(code)
+		if !target.progOK {
+			return g
+		}
+		present := c.cidPresent(target, code, cid, mapped)
+		g.present, g.presentKnown = present || code == 0, true
+		// a CIDFont glyph that is not present is .notdef (without the
+		// exception for code 0)
+		if !present {
+			g.name, g.hasName = ".notdef", true
+		}
+		w := c.cidProgramWidth(target, cid)
+		if w == -1 {
+			w = c.defaultCIDWidth(target)
+		}
+		g.progWidth, g.dictWidth, g.widthKnown = w, c.cidWidth(target, cid), true
 	}
-	if cm := tt.cmap(1, 0); cm != nil {
-		return cm.lookup(code)
-	}
-	if len(tt.cmaps) > 0 {
-		return tt.cmaps[0].lookup(code)
+	return g
+}
+
+// missingWidth mirrors PDFont.getDefaultWidth of simple fonts.
+func (c *checker) missingWidth(f *fontInfo) float64 {
+	if v, ok := pdf.AsNumber(c.resolve(f.desc.Get("MissingWidth"))); ok {
+		return v
 	}
 	return 0
 }
 
-// trueTypeGIDForName maps a glyph name to a glyph of a non-symbolic
-// TrueType font as described in ISO 32000-1, 9.6.6.4.
-func (c *checker) trueTypeGIDForName(tt *trueType, name string) int {
+// simpleDictWidth mirrors PDFont.getWidth: the Widths entry within
+// FirstChar and LastChar (0 if it is not a number), else MissingWidth,
+// else 0.
+func (c *checker) simpleDictWidth(f *fontInfo, code uint32) (float64, bool) {
+	d := f.dict
+	if d.Has("Widths") && d.Has("FirstChar") && d.Has("LastChar") {
+		fc, _ := pdf.AsInt(c.resolve(d.Get("FirstChar")))
+		lc, _ := pdf.AsInt(c.resolve(d.Get("LastChar")))
+		w := c.array(d.Get("Widths"))
+		if len(w) > 0 && int64(code) >= fc && int64(code) <= lc {
+			if i := int64(code) - fc; i < int64(len(w)) {
+				if v, ok := pdf.AsNumber(c.resolve(w[i])); ok {
+					return v, true
+				}
+			}
+			return 0, true
+		}
+	}
+	if f.desc.Has("MissingWidth") {
+		return c.missingWidth(f), true
+	}
+	return 0, true
+}
+
+// type3Width mirrors Type3CharProcParser: the glyph procedure must start
+// with "wx wy d0" or "wx wy llx lly urx ury d1"; -1 otherwise.
+func (c *checker) type3Width(proc pdf.Object) float64 {
+	for op, err := range pdf.ContentOperations(c.contentData(proc), 0) {
+		if err != nil {
+			return -1
+		}
+		if op.Operator == "d0" && len(op.Operands) == 2 || op.Operator == "d1" && len(op.Operands) == 6 {
+			if v, ok := pdf.AsNumber(op.Operands[0]); ok {
+				return v
+			}
+		}
+		return -1
+	}
+	return -1
+}
+
+// ttEncoding returns the encoding table of a TrueType program; byName is
+// false for symbolic fonts and fonts without Encoding entry, whose codes
+// TrueTypeFontProgram maps through the (3,0) or (1,0) cmap subtables. The
+// table is nil if the program could not be read.
+func (c *checker) ttEncoding(f *fontInfo) (table []string, byName bool) {
+	if f.symbolic || f.dict.Get("Encoding") == nil {
+		return nil, false
+	}
+	return f.ttEncMap, true
+}
+
+// ttName returns the glyph name of a code in an encoding table, ".notdef"
+// beyond it; "" stands for Java's null.
+func ttName(m []string, code uint32) string {
+	if m != nil && code < uint32(len(m)) {
+		return m[code]
+	}
+	return ".notdef"
+}
+
+// buildTTEncoding computes the encoding table of TrueTypeFontProgram
+// (createCIDToNameTable); ok is false where veraPDF fails to read the
+// Encoding entry, which leaves the table without names and the font
+// program unparsed.
+func (c *checker) buildTTEncoding(f *fontInfo) (table []string, ok bool) {
+	m := make([]string, 256)
+	switch e := c.resolve(f.dict.Get("Encoding")).(type) {
+	case pdf.Name:
+		switch e {
+		case "MacRomanEncoding":
+			copy(m, vpMacRoman[:])
+		case "WinAnsiEncoding":
+			copy(m, vpWinAnsi[:])
+		default:
+			return m, false
+		}
+	case pdf.Dict:
+		switch c.name(e.Get("BaseEncoding")) {
+		case "WinAnsiEncoding":
+			copy(m, vpWinAnsi[:])
+		case "MacRomanEncoding":
+			copy(m, vpMacRoman[:])
+		case "MacExpertEncoding":
+			copy(m, vpMacExpert[:])
+		default:
+			copy(m, vpStandard[:])
+		}
+		for code, n := range c.differences(e) {
+			if code >= 0 && code < 256 {
+				m[code] = n
+			}
+		}
+		for i, n := range m {
+			if n == ".notdef" {
+				m[i] = vpStandard[i]
+			}
+		}
+	default:
+		return m, false
+	}
+	return m, true
+}
+
+// ttGlyphName mirrors TrueTypeFontProgram.getGlyphName; ok is false for
+// Java's null.
+func (c *checker) ttGlyphName(f *fontInfo, code uint32) (string, bool) {
+	m, byName := c.ttEncoding(f)
+	switch {
+	case !byName:
+		// tells veraPDF not to check ToUnicode
+		return " ", true
+	case m != nil && code < uint32(len(m)):
+		return m[code], m[code] != ""
+	}
+	return "", false
+}
+
+// ttGIDFromCMaps mirrors TrueTypeFontProgram.getGidFromCMaps.
+func ttGIDFromCMaps(tt *trueType, name string) int {
 	if cm := tt.cmap(3, 1); cm != nil {
-		if r, ok := aglRune(name); ok {
-			if g := cm.lookup(uint32(r)); g != 0 {
+		r, ok := aglCodePoint(name)
+		if ok {
+			if g := cm.glyph(uint32(r)); g != 0 {
 				return g
 			}
 		}
 	}
 	if cm := tt.cmap(1, 0); cm != nil {
-		if mc, ok := macRomanCode(name); ok {
-			if g := cm.lookup(uint32(mc)); g != 0 {
-				return g
-			}
+		if mc, ok := vpMacOSRoman[name]; ok {
+			return cm.glyph(uint32(mc))
 		}
 	}
-	// like veraPDF, fall back to the glyph names of the post table
-	return tt.postNames[name]
+	return 0
 }
 
-// simpleGlyphName returns the glyph name of a code of a simple font: from
-// the Differences of the Encoding, its base encoding or the built-in
-// encoding of the font program. ok is false if the name cannot be
-// determined.
-func (c *checker) simpleGlyphName(f *fontInfo, code uint32) (string, bool) {
-	if code > 255 {
-		return "", true
-	}
-	var base pdf.Name
-	var diffs pdf.Array
-	hasEncoding := false
-	switch e := c.resolve(f.dict.Get("Encoding")).(type) {
-	case pdf.Name:
-		base, hasEncoding = e, true
-	case pdf.Dict:
-		base = c.name(e.Get("BaseEncoding"))
-		diffs = c.array(e.Get("Differences"))
-		hasEncoding = true
-	}
-	cur := -1
-	for _, d := range diffs {
-		switch v := c.resolve(d).(type) {
-		case pdf.Integer:
-			cur = int(v)
-		case pdf.Name:
-			if cur == int(code) {
-				return string(v), true
-			}
-			cur++
-		}
-	}
-	switch base {
-	case "WinAnsiEncoding":
-		return winAnsiNames[code], true
-	case "MacRomanEncoding":
-		return macRomanNames[code], true
-	case "StandardEncoding":
-		return standardEncodingNames[code], true
-	}
-	_ = hasEncoding
-	// built-in encoding of the font program
-	switch {
-	case f.t1 != nil:
-		if f.t1.encoding == nil {
-			return standardEncodingNames[code], true
-		}
-		return f.t1.encoding[int(code)], true
-	case f.cff != nil && !f.cff.cidKeyed && f.cff.encodingOffset == 0:
-		return standardEncodingNames[code], true
-	case f.subtype == "TrueType" && !f.symbolic:
-		return standardEncodingNames[code], true
-	}
-	return "", false
-}
-
-func (c *checker) simpleWidth(f *fontInfo, code uint32) (float64, bool) {
-	first, ok := pdf.AsInt(c.resolve(f.dict.Get("FirstChar")))
-	widths := c.array(f.dict.Get("Widths"))
-	if !ok || int64(code) < first || int64(code)-first >= int64(len(widths)) {
-		if mw, ok := pdf.AsNumber(c.resolve(f.desc.Get("MissingWidth"))); ok {
-			return mw, true
-		}
+// ttGIDFrom30 mirrors TrueTypeFontProgram.getGIDFrom30; contained tells
+// whether the (3,0) subtable maps the code.
+func ttGIDFrom30(tt *trueType, code uint32) (gid int, contained bool) {
+	cm := tt.cmap(3, 0)
+	if cm == nil {
 		return 0, false
 	}
-	return pdf.AsNumber(c.resolve(widths[int64(code)-first]))
+	hb := uint32(cm.sampleCode()) & 0xFF00
+	if hb != 0 && hb != 0xF000 && hb != 0xF100 && hb != 0xF200 {
+		return 0, false
+	}
+	return cm.lookup(hb + code)
 }
 
-// checkType3Width compares the width of a Type 3 glyph procedure (d0 or
-// d1) with the Widths array.
-func (c *checker) checkType3Width(f *fontInfo, code uint32, l string) {
-	dictWidth, ok := c.simpleWidth(f, code)
+// ttContainsCode mirrors TrueTypeFontProgram.containsCode.
+func (c *checker) ttContainsCode(f *fontInfo, code uint32) bool {
+	tt := f.tt
+	if tt == nil {
+		return false
+	}
+	if m, ok := c.ttEncoding(f); ok {
+		glyph := ttName(m, code)
+		if glyph == ".notdef" {
+			return false
+		}
+		gid := ttGIDFromCMaps(tt, glyph)
+		if gid == 0 {
+			gid = tt.postNames[glyph]
+		}
+		return gid > 0 && gid < tt.numGlyphs
+	}
+	if tt.cmap(3, 0) != nil {
+		gid, ok := ttGIDFrom30(tt, code)
+		return ok && gid != 0
+	}
+	if cm := tt.cmap(1, 0); cm != nil {
+		gid, ok := cm.lookup(code)
+		return ok && gid != 0
+	}
+	return false
+}
+
+// ttWidth mirrors TrueTypeFontProgram.getWidth.
+func (c *checker) ttWidth(f *fontInfo, code uint32) float64 {
+	tt := f.tt
+	m, ok := c.ttEncoding(f)
 	if !ok {
-		return
-	}
-	name, ok := c.simpleGlyphName(f, code)
-	if !ok || name == "" {
-		return
-	}
-	proc := c.dict(f.dict.Get("CharProcs")).Get(pdf.Name(name))
-	if proc == nil {
-		return
-	}
-	scale := 1.0
-	if fm := c.array(f.dict.Get("FontMatrix")); len(fm) > 0 {
-		if v, ok := pdf.AsNumber(c.resolve(fm[0])); ok {
-			scale = math.Abs(v) * 1000
+		if gid, _ := ttGIDFrom30(tt, code); gid != 0 {
+			return tt.width(gid)
 		}
+		if cm := tt.cmap(1, 0); cm != nil {
+			return tt.width(cm.glyph(code))
+		}
+		if !tt.hasCmapTable {
+			return 0
+		}
+		return tt.width(tt.anyGID(code))
 	}
-	for op, err := range pdf.ContentOperations(c.contentData(proc), 0) {
-		if err != nil {
-			return
-		}
-		if op.Operator != "d0" && op.Operator != "d1" {
-			continue
-		}
-		if len(op.Operands) < 1 {
-			return
-		}
-		wx, ok := pdf.AsNumber(op.Operands[0])
-		if ok && math.Abs(wx-dictWidth)*scale > 1 {
-			c.fail("6.2.11.5-1", l, "glyph %s of Type 3 font %s: width %g in the font dictionary, %g in the glyph procedure", name, f.loc, dictWidth, wx)
-		}
-		return
+	name := ttName(m, code)
+	gid := ttGIDFromCMaps(tt, name)
+	if gid == 0 {
+		gid = tt.postNames[name]
 	}
+	_, inPost := tt.postNames[name]
+	if len(tt.cmaps) != 0 || inPost {
+		return tt.width(gid)
+	}
+	if !tt.hasCmapTable {
+		return 0
+	}
+	return tt.width(tt.anyGID(code))
 }
 
-// cidWidth returns the width of a CID from the W and DW entries.
-func (c *checker) cidWidth(f *fontInfo, cid int) float64 {
-	dw := 1000.0
-	if v, ok := pdf.AsNumber(c.resolve(f.dict.Get("DW"))); ok {
-		dw = v
+// cidPresent mirrors PDCIDFont.glyphIsPresent: the CMap must map the code
+// (mapped) to a CID of the program. A CFF program that is not CID-keyed
+// takes non-zero CIDs as glyph indices and looks up other codes in its own
+// encoding.
+func (c *checker) cidPresent(f *fontInfo, code uint32, cid int, mapped bool) bool {
+	switch {
+	case f.tt != nil:
+		if !mapped || cid == 0 || !f.tt.hasMaxp {
+			return false
+		}
+		if m := f.cidToGIDMap; m != nil {
+			return cid >= 0 && cid < len(m) && m[cid] < f.tt.numGlyphs
+		}
+		return cid < f.tt.numGlyphs
+	case f.cff != nil && f.cff.cidKeyed:
+		gid, ok := f.cff.cidGID[cid]
+		return mapped && ok && gid != 0
+	case f.cff != nil:
+		if cid != 0 {
+			return cid >= 0 && cid < f.cff.numGlyphs
+		}
+		return f.cff.hasName(f.cff.builtinName(int(code)))
 	}
+	return false
+}
+
+// cidProgramWidth mirrors PDCIDFont.getWidthFromProgram; -1 means the
+// default width.
+func (c *checker) cidProgramWidth(f *fontInfo, cid int) float64 {
+	switch {
+	case f.tt != nil:
+		gid := cid
+		if m := f.cidToGIDMap; m != nil {
+			gid = 0
+			if cid >= 0 && cid < len(m) {
+				gid = m[cid]
+			}
+		}
+		return f.tt.width(gid)
+	case f.cff != nil && f.cff.cidKeyed:
+		gid, ok := f.cff.cidGID[cid]
+		if !ok {
+			return -1
+		}
+		return f.cff.width(gid)
+	case f.cff != nil:
+		// CFFType1FontProgram.getWidthFromGID for non-zero CIDs, its
+		// getWidth with the CMap (CID 0, glyph 0) otherwise
+		if cid != 0 {
+			return f.cff.width(cid)
+		}
+		return f.cff.width(0)
+	}
+	return -1
+}
+
+// defaultCIDWidth mirrors PDCIDFont.getDefaultWidth: DW, default 1000.
+func (c *checker) defaultCIDWidth(f *fontInfo) float64 {
+	if v, ok := pdf.AsNumber(c.resolve(f.dict.Get("DW"))); ok {
+		return v
+	}
+	return 1000
+}
+
+// cidWidth mirrors veraPDF's CIDWArray: entries of the array form win over
+// ranges; among ranges the first match counts, among array entries the
+// last one.
+func (c *checker) cidWidth(f *fontInfo, cid int) float64 {
 	w := c.array(f.dict.Get("W"))
+	var fromArray, fromRange float64
+	hasArray, hasRange := false, false
 	for i := 0; i < len(w); {
 		start, ok := pdf.AsInt(c.resolve(w[i]))
 		if !ok || i+1 >= len(w) {
@@ -368,8 +489,9 @@ func (c *checker) cidWidth(f *fontInfo, cid int) float64 {
 		}
 		if arr, ok := c.resolve(w[i+1]).(pdf.Array); ok {
 			if int64(cid) >= start && int64(cid) < start+int64(len(arr)) {
-				v, _ := pdf.AsNumber(c.resolve(arr[int64(cid)-start]))
-				return v
+				if v, ok := pdf.AsNumber(c.resolve(arr[int64(cid)-start])); ok {
+					fromArray, hasArray = v, true
+				}
 			}
 			i += 2
 			continue
@@ -378,65 +500,57 @@ func (c *checker) cidWidth(f *fontInfo, cid int) float64 {
 			break
 		}
 		end, _ := pdf.AsInt(c.resolve(w[i+1]))
-		if int64(cid) >= start && int64(cid) <= end {
-			v, _ := pdf.AsNumber(c.resolve(w[i+2]))
-			return v
+		if !hasRange && int64(cid) >= start && int64(cid) <= end {
+			if v, ok := pdf.AsNumber(c.resolve(w[i+2])); ok {
+				fromRange, hasRange = v, true
+			}
 		}
 		i += 3
 	}
-	return dw
+	switch {
+	case hasArray:
+		return fromArray
+	case hasRange:
+		return fromRange
+	}
+	return c.defaultCIDWidth(f)
 }
 
-func (c *checker) cidToGID(f *fontInfo, cid int) int {
-	m := f.dict.Get("CIDToGIDMap")
-	if st := c.stream(m); st != nil {
-		if f.cidToGID == nil {
-			f.cidToGID = map[int]int{}
-			data, _ := c.doc.Decode(st)
-			for i := 0; i+1 < len(data); i += 2 {
-				f.cidToGID[i/2] = int(data[i])<<8 | int(data[i+1])
-			}
+// readCIDToGIDMap mirrors CIDToGIDMapping: a stream maps CIDs to glyphs
+// with two bytes each (a trailing odd byte counts as its high byte);
+// Identity and anything else map CIDs to themselves (nil).
+func (c *checker) readCIDToGIDMap(f *fontInfo) []int {
+	st := c.stream(f.dict.Get("CIDToGIDMap"))
+	if st == nil {
+		return nil
+	}
+	data, _ := c.doc.Decode(st)
+	m := make([]int, 0, (len(data)+1)/2)
+	for i := 0; i < len(data); i += 2 {
+		v := int(data[i]) << 8
+		if i+1 < len(data) {
+			v += int(data[i+1])
 		}
-		return f.cidToGID[cid]
+		m = append(m, v)
 	}
-	return cid
-}
-
-func (c *checker) cffGIDForCID(f *fontInfo, cid int) int {
-	if !f.cff.cidKeyed {
-		if cid < f.cff.numGlyphs {
-			return cid
-		}
-		return -1
-	}
-	if f.cidToGID == nil {
-		f.cidToGID = map[int]int{}
-		for g, cc := range f.cff.charset {
-			if _, dup := f.cidToGID[cc]; !dup {
-				f.cidToGID[cc] = g
-			}
-		}
-	}
-	g, ok := f.cidToGID[cid]
-	if !ok {
-		return -1
-	}
-	return g
+	return m
 }
 
 var subsetRE = regexp.MustCompile(`^[A-Z]{6}\+`)
 
 // checkSubsetSets checks the CharSet (6.2.11.4.2-1) and CIDSet
-// (6.2.11.4.2-2) of embedded subset fonts.
+// (6.2.11.4.2-2) of embedded subset fonts like GFPDType1Font and
+// GFPDCIDFont: the subset prefix is taken from BaseFont, and the font
+// program must have been parsed.
 func (c *checker) checkSubsetSets(f *fontInfo) {
 	if f.file == nil || f.desc == nil {
 		return
 	}
-	name := string(c.name(f.desc.Get("FontName")))
-	if name == "" {
-		name = string(c.name(f.dict.Get("BaseFont")))
+	if !subsetRE.MatchString(string(c.name(f.dict.Get("BaseFont")))) {
+		return
 	}
-	if !subsetRE.MatchString(name) {
+	c.loadProgram(f)
+	if !f.progOK {
 		return
 	}
 	switch f.subtype {
@@ -445,24 +559,31 @@ func (c *checker) checkSubsetSets(f *fontInfo) {
 		if !ok {
 			return
 		}
-		c.loadProgram(f)
-		var prog []string
+		prog := map[string]bool{}
 		switch {
 		case f.t1 != nil:
 			for n := range f.t1.widths {
-				prog = append(prog, n)
+				prog[n] = true
 			}
-		case f.cff != nil && !f.cff.cidKeyed:
-			names, all := f.cff.names()
-			if !all {
-				return
+		case f.cff != nil:
+			for n := range f.cff.nameGID {
+				prog[n] = true
 			}
-			prog = names
 		default:
 			return
 		}
-		desc := strings.FieldsFunc(cs.Text(), func(r rune) bool { return r == '/' || r == ' ' || r == '\n' || r == '\r' || r == '\t' })
-		if !sameCharSet(desc, prog) {
+		desc := map[string]bool{}
+		for op, err := range pdf.ContentOperations(append(cs.Value, " x"...), 0) {
+			if err != nil {
+				break
+			}
+			for _, o := range op.Operands {
+				if n, ok := o.(pdf.Name); ok {
+					desc[string(n)] = true
+				}
+			}
+		}
+		if !charSetMatches(desc, prog) {
 			c.fail("6.2.11.4.2-1", f.loc, "CharSet lists %d glyphs, the font program has %d", len(desc), len(prog))
 		}
 	case "CIDFontType0", "CIDFontType2":
@@ -470,46 +591,43 @@ func (c *checker) checkSubsetSets(f *fontInfo) {
 		if set == nil {
 			return
 		}
-		c.loadProgram(f)
 		bits, err := c.doc.Decode(set)
 		if err != nil {
+			c.fail("6.2.11.4.2-2", f.loc, "the CIDSet cannot be decoded: %v", err)
 			return
 		}
+		bits = bits[:min(len(bits), 16384)]
 		has := func(cid int) bool { return cid/8 < len(bits) && bits[cid/8]&(0x80>>(cid%8)) != 0 }
 		var fontCIDs []int
 		var contains func(cid int) bool
 		switch {
-		case f.cff != nil && f.cff.cidKeyed:
-			inFont := map[int]bool{}
-			for _, cid := range f.cff.charset {
-				inFont[cid] = true
-			}
-			fontCIDs = f.cff.charset
-			contains = func(cid int) bool { return inFont[cid] }
 		case f.tt != nil:
-			// like veraPDF: with an identity mapping all glyphs of the
-			// program are CIDs of the font
-			n := max(f.tt.numGlyphs, len(f.tt.advances))
-			if c.stream(f.dict.Get("CIDToGIDMap")) == nil {
-				for cid := range n {
-					fontCIDs = append(fontCIDs, cid)
+			if m := f.cidToGIDMap; m != nil {
+				contains = func(cid int) bool {
+					return cid != 0 && f.tt.hasMaxp && cid < len(m) && m[cid] < f.tt.numGlyphs
 				}
-				contains = func(cid int) bool { return cid < f.tt.numGlyphs }
-			} else {
-				c.cidToGID(f, 0)
-				for cid, gid := range f.cidToGID {
-					if gid < f.tt.numGlyphs {
+				for cid := range len(m) {
+					if contains(cid) {
 						fontCIDs = append(fontCIDs, cid)
 					}
 				}
-				slices.Sort(fontCIDs)
-				contains = func(cid int) bool {
-					gid, ok := f.cidToGID[cid]
-					return ok && gid < f.tt.numGlyphs
+			} else {
+				// like veraPDF: with an identity mapping the CIDs are the
+				// glyphs with horizontal metrics
+				for cid := range len(f.tt.hmetrics) {
+					fontCIDs = append(fontCIDs, cid)
 				}
+				contains = func(cid int) bool { return cid != 0 && f.tt.hasMaxp && cid < f.tt.numGlyphs }
+			}
+		case f.cff != nil && f.cff.cidKeyed:
+			fontCIDs = slices.Clone(f.cff.cids)
+			contains = func(cid int) bool {
+				gid, ok := f.cff.cidGID[cid]
+				return ok && gid != 0
 			}
 		default:
-			return
+			// a CFF program that is not CID-keyed has no CIDs for veraPDF
+			contains = func(int) bool { return false }
 		}
 		for _, cid := range fontCIDs {
 			if cid != 0 && !has(cid) {
@@ -517,8 +635,7 @@ func (c *checker) checkSubsetSets(f *fontInfo) {
 				return
 			}
 		}
-		// CIDs are at most 65535 (6.1.13-10)
-		for cid := 1; cid < min(len(bits)*8, 1<<16); cid++ {
+		for cid := 1; cid < len(bits)*8; cid++ {
 			if has(cid) && !contains(cid) {
 				c.fail("6.2.11.4.2-2", f.loc, "the CIDSet lists CID %d, which is not in the font program", cid)
 				return
@@ -527,17 +644,22 @@ func (c *checker) checkSubsetSets(f *fontInfo) {
 	}
 }
 
-// sameCharSet compares glyph name sets ignoring .notdef.
-func sameCharSet(a, b []string) bool {
-	norm := func(s []string) []string {
-		var r []string
-		for _, n := range s {
-			if n != ".notdef" && n != "" {
-				r = append(r, n)
-			}
-		}
-		slices.Sort(r)
-		return slices.Compact(r)
+// charSetMatches mirrors GFPDType1Font.getcharSetListsAllGlyphs: the
+// CharSet must have as many names as the program or one less, and both
+// must agree on all names but .notdef.
+func charSetMatches(desc, prog map[string]bool) bool {
+	if len(desc) != len(prog) && len(desc) != len(prog)-1 {
+		return false
 	}
-	return slices.Equal(norm(a), norm(b))
+	for n := range desc {
+		if n != ".notdef" && !prog[n] {
+			return false
+		}
+	}
+	for n := range prog {
+		if n != ".notdef" && !desc[n] {
+			return false
+		}
+	}
+	return true
 }

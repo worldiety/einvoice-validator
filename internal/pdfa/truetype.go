@@ -6,37 +6,26 @@ import (
 )
 
 // trueType is the part of a TrueType or OpenType font program the checks
-// need.
+// need, read like veraPDF's TrueTypeFontParser.
 type trueType struct {
-	numGlyphs  int
+	// numGlyphs comes from maxp, or is numberOfHMetrics without maxp.
+	numGlyphs int
+	// unitsPerEm is 2048 if there is no head table.
 	unitsPerEm int
-	advances   []uint16
-	cmaps      []ttCmap
-	loca       []uint32 // glyph offsets, nil if there is no glyf table
-	// cffTable is the CFF table of an OpenType font with CFF outlines.
-	cffTable []byte
-	// postNames maps glyph names of the post table to glyph indices.
+	// hmetrics are the advance widths of the numberOfHMetrics entries of
+	// hmtx.
+	hmetrics []uint16
+	cmaps    []ttCmap
+	// postNames maps glyph names of a post table of format 2.0 or 2.5 to
+	// glyph indices (the last duplicate wins).
 	postNames map[string]int
+	// hasMaxp and hasCmapTable tell that the tables exist.
+	hasMaxp, hasCmapTable bool
 }
 
-// macGlyphNames are the 258 standard Macintosh glyph names of the post
-// table.
-var macGlyphNames = func() []string {
-	names := []string{".notdef", ".null", "nonmarkingreturn"}
-	names = append(names, asciiNames...)
-	for _, n := range mac128Names {
-		if n == "space" {
-			n = "nonbreakingspace"
-		}
-		names = append(names, n)
-	}
-	return append(names, "Lslash", "lslash", "Scaron", "scaron", "Zcaron", "zcaron", "brokenbar", "Eth", "eth",
-		"Yacute", "yacute", "Thorn", "thorn", "minus", "multiply", "onesuperior", "twosuperior", "threesuperior",
-		"onehalf", "onequarter", "threequarters", "franc", "Gbreve", "gbreve", "Idotaccent", "Scedilla", "scedilla",
-		"Cacute", "cacute", "Ccaron", "ccaron", "dcroat")
-}()
-
-// parsePost reads the glyph names of a post table (formats 1 and 2).
+// parsePost reads the glyph names of a post table like veraPDF's
+// TrueTypePostTable: formats 2.0 and 2.5 only, with veraPDF's standard
+// Macintosh names.
 func parsePost(post []byte) map[string]int {
 	format, ok := u32(post, 0)
 	if !ok {
@@ -44,10 +33,6 @@ func parsePost(post []byte) map[string]int {
 	}
 	names := map[string]int{}
 	switch format {
-	case 0x00010000:
-		for i, n := range macGlyphNames {
-			names[n] = i
-		}
 	case 0x00020000:
 		n, ok := u16(post, 32)
 		if !ok {
@@ -67,17 +52,24 @@ func parsePost(post []byte) map[string]int {
 			if !ok {
 				break
 			}
-			var name string
 			switch {
-			case idx < len(macGlyphNames):
-				name = macGlyphNames[idx]
-			case idx-len(macGlyphNames) < len(custom):
-				name = custom[idx-len(macGlyphNames)]
-			default:
-				continue
+			case idx < len(vpMacGlyphNames):
+				names[vpMacGlyphNames[idx]] = g
+			case idx-len(vpMacGlyphNames) < len(custom):
+				names[custom[idx-len(vpMacGlyphNames)]] = g
 			}
-			if _, dup := names[name]; !dup {
-				names[name] = g
+		}
+	case 0x00025000:
+		n, ok := u16(post, 32)
+		if !ok {
+			return nil
+		}
+		for g := range n {
+			if 34+g >= len(post) {
+				break
+			}
+			if idx := g + int(int8(post[34+g])); idx >= 0 && idx < len(vpMacGlyphNames) {
+				names[vpMacGlyphNames[idx]] = g
 			}
 		}
 	default:
@@ -86,6 +78,8 @@ func parsePost(post []byte) map[string]int {
 	return names
 }
 
+// ttCmap is a cmap subtable. Like veraPDF's TrueTypeCmapTable only
+// formats 0, 4 and 6 map codes; other formats are present but empty.
 type ttCmap struct {
 	platform, encoding uint16
 	data               []byte // the subtable
@@ -107,7 +101,7 @@ func u32(b []byte, off int) (uint32, bool) {
 	return binary.BigEndian.Uint32(b[off:]), true
 }
 
-// parseTrueType parses the tables cmap, head, hhea, hmtx, maxp and loca.
+// parseTrueType parses the tables cmap, head, hhea, hmtx, maxp and post.
 func parseTrueType(data []byte) (*trueType, error) {
 	if len(data) < 12 {
 		return nil, errTrueType
@@ -142,55 +136,32 @@ func parseTrueType(data []byte) (*trueType, error) {
 		}
 		tables[tag] = data[off : off+length]
 	}
-	tt := &trueType{cffTable: tables["CFF "]}
-	if head := tables["head"]; len(head) >= 54 {
+	tt := &trueType{unitsPerEm: 2048}
+	if head := tables["head"]; head != nil {
 		tt.unitsPerEm, _ = u16(head, 18)
 	}
-	if tt.unitsPerEm == 0 {
-		tt.unitsPerEm = 1000
+	nh := 0
+	if hhea := tables["hhea"]; hhea != nil {
+		nh, _ = u16(hhea, 34)
 	}
-	if maxp := tables["maxp"]; len(maxp) >= 6 {
+	if maxp := tables["maxp"]; maxp != nil {
+		tt.hasMaxp = true
 		tt.numGlyphs, _ = u16(maxp, 4)
+	} else {
+		tt.numGlyphs = nh
 	}
-	if hhea, hmtx := tables["hhea"], tables["hmtx"]; len(hhea) >= 36 && hmtx != nil {
-		nh, _ := u16(hhea, 34)
-		n := max(tt.numGlyphs, nh)
-		if n > 65536 {
-			n = 65536
-		}
-		tt.advances = make([]uint16, 0, n)
-		var last uint16
-		for i := range n {
-			if i < nh {
-				if v, ok := u16(hmtx, 4*i); ok {
-					last = uint16(v)
-				}
+	if hmtx := tables["hmtx"]; hmtx != nil {
+		tt.hmetrics = make([]uint16, 0, nh)
+		for i := range nh {
+			v, ok := u16(hmtx, 4*i)
+			if !ok {
+				break
 			}
-			tt.advances = append(tt.advances, last)
-		}
-	}
-	if head, loca := tables["head"], tables["loca"]; len(head) >= 54 && loca != nil && tables["glyf"] != nil {
-		long, _ := u16(head, 50)
-		glyfLen := uint32(len(tables["glyf"]))
-		for i := 0; i <= tt.numGlyphs; i++ {
-			var off uint32
-			if long == 1 {
-				v, ok := u32(loca, 4*i)
-				if !ok {
-					break
-				}
-				off = v
-			} else {
-				v, ok := u16(loca, 2*i)
-				if !ok {
-					break
-				}
-				off = uint32(v) * 2
-			}
-			tt.loca = append(tt.loca, min(off, glyfLen))
+			tt.hmetrics = append(tt.hmetrics, uint16(v))
 		}
 	}
 	tt.postNames = parsePost(tables["post"])
+	_, tt.hasCmapTable = tables["cmap"]
 	if cm := tables["cmap"]; len(cm) >= 4 {
 		n, _ := u16(cm, 2)
 		for i := range n {
@@ -198,20 +169,20 @@ func parseTrueType(data []byte) (*trueType, error) {
 			pid, ok1 := u16(cm, rec)
 			eid, ok2 := u16(cm, rec+2)
 			off, ok3 := u32(cm, rec+4)
-			if !ok1 || !ok2 || !ok3 || int(off) >= len(cm) {
-				continue
+			if !ok1 || !ok2 || !ok3 {
+				break
 			}
-			tt.cmaps = append(tt.cmaps, ttCmap{platform: uint16(pid), encoding: uint16(eid), data: cm[off:]})
+			var sub []byte
+			if int64(off) < int64(len(cm)) {
+				sub = cm[off:]
+			}
+			tt.cmaps = append(tt.cmaps, ttCmap{platform: uint16(pid), encoding: uint16(eid), data: sub})
 		}
 	}
 	return tt, nil
 }
 
-// hasGlyph reports whether glyph gid exists and has an outline (glyph 0
-// and empty glyphs such as space count as present if gid is valid).
-func (tt *trueType) validGID(gid int) bool { return gid >= 0 && gid < tt.numGlyphs }
-
-// cmap returns the subtable for platform and encoding.
+// cmap returns the first subtable for platform and encoding.
 func (tt *trueType) cmap(platform, encoding uint16) *ttCmap {
 	for i := range tt.cmaps {
 		if tt.cmaps[i].platform == platform && tt.cmaps[i].encoding == encoding {
@@ -221,18 +192,20 @@ func (tt *trueType) cmap(platform, encoding uint16) *ttCmap {
 	return nil
 }
 
-// lookup maps a character code through a cmap subtable; 0 means not
-// mapped.
-func (cm *ttCmap) lookup(code uint32) int {
+// lookup maps a character code through a cmap subtable like veraPDF's
+// map of codes to glyphs: ok reports that the subtable maps the code (to
+// a glyph that may be 0). For overlapping format 4 segments the last one
+// wins.
+func (cm *ttCmap) lookup(code uint32) (gid int, ok bool) {
 	d := cm.data
-	format, ok := u16(d, 0)
-	if !ok {
-		return 0
+	format, fok := u16(d, 0)
+	if !fok {
+		return 0, false
 	}
 	switch format {
 	case 0:
 		if code < 256 && 6+int(code) < len(d) {
-			return int(d[6+code])
+			return int(d[6+code]), true
 		}
 	case 4:
 		segX2, _ := u16(d, 6)
@@ -241,77 +214,106 @@ func (cm *ttCmap) lookup(code uint32) int {
 		startOff := endOff + segX2 + 2
 		deltaOff := startOff + segX2
 		rangeOff := deltaOff + segX2
-		// the segments are sorted by end code: binary search for the
-		// first segment ending at or after code
-		lo, hi := 0, segs
-		for lo < hi {
-			mid := (lo + hi) / 2
-			end, ok := u16(d, endOff+2*mid)
-			if !ok {
-				return 0
+		for i := segs - 1; i >= 0; i-- {
+			end, ok1 := u16(d, endOff+2*i)
+			start, ok2 := u16(d, startOff+2*i)
+			delta, ok3 := u16(d, deltaOff+2*i)
+			ro, ok4 := u16(d, rangeOff+2*i)
+			if !ok1 || !ok2 || !ok3 || !ok4 || code < uint32(start) || code > uint32(end) {
+				continue
 			}
-			if uint32(end) < code {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		if i := lo; i < segs {
-			end, ok := u16(d, endOff+2*i)
-			if !ok || code > uint32(end) {
-				return 0
-			}
-			start, _ := u16(d, startOff+2*i)
-			if code < uint32(start) {
-				return 0
-			}
-			delta, _ := u16(d, deltaOff+2*i)
-			ro, _ := u16(d, rangeOff+2*i)
 			if ro == 0 {
-				return int(uint16(int(code) + delta))
+				return (int(code) + delta) % 65536, true
+			}
+			if start == 65535 || end == 65535 {
+				continue
 			}
 			gi, ok := u16(d, rangeOff+2*i+ro+2*(int(code)-start))
-			if !ok || gi == 0 {
-				return 0
+			if !ok {
+				return 0, false
 			}
-			return int(uint16(gi + delta))
+			if gi != 0 {
+				gi = (gi + delta) % 65536
+			}
+			return gi, true
 		}
 	case 6:
 		first, _ := u16(d, 6)
 		count, _ := u16(d, 8)
 		if code >= uint32(first) && code < uint32(first+count) {
-			g, _ := u16(d, 10+2*(int(code)-first))
-			return g
+			g, ok := u16(d, 10+2*(int(code)-first))
+			return g, ok
 		}
-	case 12:
-		n, _ := u32(d, 12)
-		n = min(n, uint32(max(0, len(d)-16)/12))
-		// the groups are sorted by start code
-		lo, hi := 0, int(n)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			rec := 16 + 12*mid
-			s, _ := u32(d, rec)
-			e, _ := u32(d, rec+4)
-			switch {
-			case code < s:
-				hi = mid
-			case code > e:
-				lo = mid + 1
-			default:
-				g, _ := u32(d, rec+8)
-				return int(g + code - s)
+	}
+	return 0, false
+}
+
+// glyph returns the glyph a subtable maps a code to, 0 if none.
+func (cm *ttCmap) glyph(code uint32) int {
+	g, _ := cm.lookup(code)
+	return g
+}
+
+// sampleCode is the first code veraPDF's parser maps, or -1.
+func (cm *ttCmap) sampleCode() int {
+	d := cm.data
+	format, ok := u16(d, 0)
+	if !ok {
+		return -1
+	}
+	switch format {
+	case 0:
+		if len(d) >= 6+256 {
+			return 0
+		}
+	case 4:
+		segX2, _ := u16(d, 6)
+		segs := segX2 / 2
+		startOff := 14 + segX2 + 2
+		rangeOff := startOff + 2*segX2
+		for i := range segs {
+			end, ok1 := u16(d, 14+2*i)
+			start, ok2 := u16(d, startOff+2*i)
+			ro, ok3 := u16(d, rangeOff+2*i)
+			if !ok1 || !ok2 || !ok3 {
+				return -1
 			}
+			if start <= end && (ro == 0 || start != 65535 && end != 65535) {
+				return start
+			}
+		}
+	case 6:
+		first, _ := u16(d, 6)
+		if count, _ := u16(d, 8); count > 0 {
+			return first
+		}
+	}
+	return -1
+}
+
+// anyGID mirrors TrueTypeCmapTable.getGID: the glyph of the first
+// subtable that maps the code.
+func (tt *trueType) anyGID(code uint32) int {
+	for i := range tt.cmaps {
+		if g, ok := tt.cmaps[i].lookup(code); ok {
+			return g
 		}
 	}
 	return 0
 }
 
-// advance returns the advance width of a glyph scaled to 1000 units per
-// em, and false if unknown.
-func (tt *trueType) advance(gid int) (float64, bool) {
-	if gid < 0 || gid >= len(tt.advances) {
-		return 0, false
+// width mirrors BaseTrueTypeProgram.getWidthWithCheck: the advance width
+// of a glyph in 1000 units per em, computed in float32 as Java does.
+func (tt *trueType) width(gid int) float64 {
+	scale := float32(1000) / float32(tt.unitsPerEm)
+	n := len(tt.hmetrics)
+	switch {
+	case gid >= 0 && gid < n:
+		return float64(float32(tt.hmetrics[gid]) * scale)
+	case n == 0:
+		return 0
+	case gid < tt.numGlyphs:
+		return float64(float32(tt.hmetrics[n-1]) * scale)
 	}
-	return float64(tt.advances[gid]) * 1000 / float64(tt.unitsPerEm), true
+	return float64(float32(tt.hmetrics[0]) * scale)
 }

@@ -34,14 +34,17 @@ type Coverage struct {
 // implemented. All other rules of [Rules] that a check group reports are
 // implemented; a test keeps this table consistent with the check groups.
 var coverageNotes = map[string]Coverage{
-	"6.2.11.4.1-2": {Partial, "glyph lookup in Type 1 (CharStrings), CFF (charset; name-keyed fonts only if all glyph names are ISOAdobe or custom strings) and TrueType programs (cmap per ISO 32000-1, 9.6.6.4, glyph index below numGlyphs); empty TrueType outlines count as present; OpenType fonts with CFF outlines in simple fonts use the CFF charset"},
-	"6.2.11.4.2-1": {Partial, "CharSet strings are compared with Type 1 CharStrings and name-keyed CFF charsets; CFF fonts using expert standard strings are skipped"},
-	"6.2.11.4.2-2": {Partial, "CIDSet streams are compared with CID-keyed CFF charsets and, for CIDFontType2, with the glyphs selected by CIDToGIDMap (all glyphs of the program for Identity, as veraPDF does); CIDFontType0 fonts with bare (not CID-keyed) CFF programs are not checked"},
-	"6.2.11.5-1":   {Partial, "widths are compared for TrueType (hmtx), CFF (Type 2 charstring widths), Type 1 (hsbw/sbw) programs and Type 3 glyph procedures (d0/d1); charstrings that start with a subroutine call before the width are skipped"},
-	"6.2.11.6-2":   {Partial, "glyph names of Differences arrays are checked against the Latin subset of the Adobe Glyph List and uniXXXX/uXXXX names only"},
-	"6.2.11.8-1":   {Partial, "a code refers to .notdef if its glyph name (Differences, base encoding or the built-in encoding of Type 1 and CFF programs) is .notdef or undefined, or if a CIDFont selects CID 0; symbolic TrueType fonts are resolved through the cmap"},
+	"6.2.11.4.1-2": {Partial, predefinedCMapNote},
+	"6.2.11.5-1":   {Partial, predefinedCMapNote},
+	"6.2.11.8-1":   {Partial, predefinedCMapNote},
 	"6.6.2.1-4":    {Partial, "the XMP toolkit's parsing (Xerces without DOCTYPE, its Latin-1 and control character fallback, ParseRDF) is ported; packets in encodings that Xerces decodes with other Java charsets than UTF-8, UTF-16, UCS-4, US-ASCII, ISO-8859-1, ISO-8859-15 and windows-1252 are read with the toolkit's UTF-8/Latin-1 fallback, which gives veraPDF's verdict for ASCII based encodings as long as element and attribute names are ASCII, but not for EBCDIC, ISO-2022 or UTF-7 packets (porting the JDK charsets is out of scope); elements nested deeper than 3000 levels are rejected"},
 }
+
+// predefinedCMapNote explains the gap of the glyph rules.
+const predefinedCMapNote = "glyphs are checked like veraPDF's GFGlyph, with ports of its TrueType, CFF, Type 1 and Type 3 readers " +
+	"and of its CMap parser; text shown with a Type 0 font whose CMap is a predefined CJK CMap (by name, or used by an embedded " +
+	"CMap through usecmap or UseCMap) is not checked, because veraPDF reads these CMaps from the 74 Adobe CMap files it bundles " +
+	"(about 1 MB compressed), which are not included here; Identity-H and Identity-V are built in"
 
 func coverageOf(id string) Coverage {
 	if cov, ok := coverageNotes[id]; ok {

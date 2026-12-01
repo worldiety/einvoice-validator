@@ -35,15 +35,18 @@ var crossClause = map[string]struct {
 	"6-2-10-t04": {[]string{"6.2.4.3-2", "6.2.4.3-3", "6.2.4.3-4"}, "a device blending colour space of a transparency group is a use of a device colour space; " +
 		"in instance i the transparent ExtGState is set in a glyph procedure that is never shown and paints nothing, " +
 		"which veraPDF's TransparencyBehaviour does not count as transparency, so the file fails on the DeviceGray text (6.2.4.3-4) only"},
-	"6-2-10-t05":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
-	"6-2-10-t06":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
-	"6-2-10-t07":    {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
-	"6-2-4-4-t01":   {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "the device alternate space of a Separation or DeviceN space is a use of a device colour space"},
-	"6-2-3-t01":     {[]string{"6.2.4.3-2", "6.2.4.3-3", "6.2.4.3-4"}, "without a GTS_PDFA1 output intent device colours are not allowed"},
-	"6-2-2-t02":     {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
-	"6-2-5-t05":     {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
-	"6-2-8-1-t03":   {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
-	"6-5-2-t01":     {[]string{"6.4.1-1"}, "additional actions of widget annotations are reported by 6.4.1"},
+	"6-2-10-t05":  {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-10-t06":  {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-10-t07":  {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "a device blending colour space of a transparency group is a use of a device colour space"},
+	"6-2-4-4-t01": {[]string{"6.2.4.3-2", "6.2.4.3-3"}, "the device alternate space of a Separation or DeviceN space is a use of a device colour space"},
+	"6-2-3-t01":   {[]string{"6.2.4.3-2", "6.2.4.3-3", "6.2.4.3-4"}, "without a GTS_PDFA1 output intent device colours are not allowed"},
+	"6-2-2-t02":   {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
+	"6-2-5-t05":   {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
+	"6-2-8-1-t03": {[]string{"6.2.6-1"}, "custom rendering intents are reported by 6.2.6"},
+	"6-5-2-t01":   {[]string{"6.4.1-1"}, "additional actions of widget annotations are reported by 6.4.1"},
+	"6-2-11-4-1-t02": {[]string{"6.2.11.5-1", "6.2.11.8-1"}, "in instance c the subset TrueType program keeps cmap entries and widths for the glyphs " +
+		"it dropped; veraPDF's TrueTypeFontProgram.containsCode only looks at the cmap and GFGlyph counts code 0 as present, " +
+		"so the file fails on the widths (6.2.11.5-1) and the .notdef reference (6.2.11.8-1)"},
 	"6-6-2-3-2-t01": {[]string{"6.6.2.3.1-1"}, "properties without schema definition are reported by 6.6.2.3.1"},
 	"6-6-2-3-3-t03": {[]string{"6.6.2.3.1-2"}, "a value type without fields is a Text type, so structured values do not match"},
 }

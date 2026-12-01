@@ -1,8 +1,6 @@
 package pdfa
 
 import (
-	"strings"
-
 	"github.com/worldiety/einvoice-validator/internal/pdf"
 )
 
@@ -19,15 +17,22 @@ type fontInfo struct {
 	cmap    *cmapInfo
 
 	desc     pdf.Dict
-	fileKey  pdf.Name
 	file     *pdf.Stream
 	symbolic bool
 
 	programLoaded bool
-	tt            *trueType
-	cff           *cffFont
-	t1            *type1Font
-	cidToGID      map[int]int
+	// progExists tells that veraPDF creates a font program for the font
+	// file, progOK that it parses it successfully.
+	progExists, progOK bool
+	tt                 *trueType
+	cff                *cffFont
+	t1                 *type1Font
+	// ttEncMap is the encoding table of a non-symbolic TrueType program
+	// with an Encoding entry; empty entries stand for Java's null.
+	ttEncMap []string
+	// cidToGIDMap maps the CIDs of a CIDFontType2 program, nil for the
+	// identity.
+	cidToGIDMap []int
 
 	embeddingChecked bool
 	checkedCodes     map[uint32]bool
@@ -118,7 +123,7 @@ func (c *checker) loadFont(obj pdf.Object, l string, depth int) *fontInfo {
 	f.desc = c.dict(d.Get("FontDescriptor"))
 	for _, k := range []pdf.Name{"FontFile", "FontFile2", "FontFile3"} {
 		if st := c.stream(f.desc.Get(k)); st != nil {
-			f.fileKey, f.file = k, st
+			f.file = st
 			break
 		}
 	}
@@ -184,36 +189,25 @@ func (c *checker) checkTrueTypeEncoding(f *fontInfo) {
 			c.fail("6.2.11.6-3", f.loc, "")
 		}
 	} else {
-		var base pdf.Name
-		var diffs pdf.Array
+		// GFPDSimpleFont.getEncoding and getcontainsDifferences
+		var base string
+		diffs := false
 		switch e := enc.(type) {
 		case pdf.Name:
-			base = e
+			base = string(e)
 		case pdf.Dict:
-			base = c.name(e.Get("BaseEncoding"))
-			diffs = c.array(e.Get("Differences"))
+			base, _ = c.cosString(e.Get("BaseEncoding"))
+			diffs = e.Has("Differences")
+		case *pdf.Stream:
+			base, _ = c.cosString(e.Dict.Get("BaseEncoding"))
 		}
-		ok := base == "MacRomanEncoding" || base == "WinAnsiEncoding"
-		if ok && len(diffs) > 0 {
-			for _, dn := range diffs {
-				if n, isName := dn.(pdf.Name); isName && !isAGLName(string(n)) {
-					ok = false
-				}
-			}
-			if ok && f.file != nil {
-				if tt := c.trueTypeProgram(f); tt != nil && tt.cmap(3, 1) == nil {
-					ok = false
-				}
-			}
-		}
+		ok := (base == "MacRomanEncoding" || base == "WinAnsiEncoding") && (!diffs || c.differencesAreUnicodeCompliant(f))
 		if !ok {
 			c.fail("6.2.11.6-2", f.loc, "Encoding %s", pdf.Format(f.dict.Get("Encoding")))
 		}
 	}
-	if f.file == nil {
-		return
-	}
-	tt := c.trueTypeProgram(f)
+	c.loadProgram(f)
+	tt := f.tt
 	if tt == nil {
 		return
 	}
@@ -228,42 +222,147 @@ func (c *checker) checkTrueTypeEncoding(f *fontInfo) {
 	}
 }
 
-// trueTypeProgram parses an embedded TrueType program (FontFile2 or an
-// OpenType FontFile3 with glyf outlines).
-func (c *checker) trueTypeProgram(f *fontInfo) *trueType {
+// differencesAreUnicodeCompliant mirrors the property of
+// GFPDTrueTypeFont: without a font program it holds, an unparsed program
+// or one without a (3,1) cmap subtable fails it, and otherwise every name
+// of the Differences array must be in the Adobe Glyph List.
+func (c *checker) differencesAreUnicodeCompliant(f *fontInfo) bool {
 	c.loadProgram(f)
-	return f.tt
+	switch {
+	case !f.progExists:
+		return true
+	case !f.progOK || f.tt.cmap(3, 1) == nil:
+		return false
+	}
+	var diffs pdf.Array
+	switch e := c.resolve(f.dict.Get("Encoding")).(type) {
+	case pdf.Dict:
+		diffs, _ = c.resolve(e.Get("Differences")).(pdf.Array)
+	case *pdf.Stream:
+		diffs, _ = c.resolve(e.Dict.Get("Differences")).(pdf.Array)
+	}
+	for _, o := range diffs {
+		if n, ok := c.resolve(o).(pdf.Name); ok {
+			if _, known := aglCodePoint(string(n)); !known {
+				return false
+			}
+		}
+	}
+	return true
 }
 
+// loadProgram selects and parses the embedded font program like the
+// getFontProgram methods of veraPDF's PDType1Font, PDTrueTypeFont and
+// PDCIDFont followed by PDFont.parseFontProgram.
 func (c *checker) loadProgram(f *fontInfo) {
-	if f.programLoaded || f.file == nil {
+	if f.programLoaded || f.desc == nil {
 		return
 	}
 	f.programLoaded = true
-	data, err := c.doc.Decode(f.file)
-	if err != nil && len(data) == 0 {
-		return
+	stream := func(k pdf.Name) *pdf.Stream { return c.stream(f.desc.Get(k)) }
+	// data decodes a font file; veraPDF has no program if it cannot
+	data := func(s *pdf.Stream) []byte {
+		d, err := c.doc.Decode(s)
+		if err != nil && len(d) == 0 {
+			return nil
+		}
+		f.progExists = true
+		return d
 	}
-	switch f.fileKey {
-	case "FontFile":
-		f.t1 = parseType1(data)
-	case "FontFile2":
-		f.tt, _ = parseTrueType(data)
-	case "FontFile3":
-		switch c.name(f.file.Dict.Get("Subtype")) {
-		case "OpenType":
-			tt, err := parseTrueType(data)
-			if err == nil {
-				if tt.cffTable != nil {
-					f.cff, _ = parseCFF(tt.cffTable)
-					return
-				}
-				f.tt = tt
-			}
-		case "Type1C", "CIDFontType0C":
-			f.cff, _ = parseCFF(data)
+	parseCFFData := func(d []byte) {
+		if d != nil {
+			f.cff, _ = parseCFF(d)
 		}
 	}
+	parseTT := func(d []byte) {
+		if d != nil {
+			f.tt, _ = parseTrueType(d)
+		}
+	}
+	switch f.subtype {
+	case "Type1", "MMType1":
+		if s := stream("FontFile"); s != nil {
+			if d := data(s); d != nil {
+				f.t1 = parseType1(d)
+			}
+		} else if s := stream("FontFile3"); s != nil {
+			switch c.name(s.Dict.Get("Subtype")) {
+			case "Type1C":
+				parseCFFData(data(s))
+			case "OpenType":
+				if d := data(s); d != nil {
+					parseCFFData(openTypeCFFTable(d))
+				}
+			}
+		}
+		f.progOK = f.t1 != nil || f.cff != nil
+	case "TrueType":
+		s := stream("FontFile2")
+		if s == nil {
+			// an OpenType program of any Subtype, read with its TrueType
+			// tables
+			s = stream("FontFile3")
+		}
+		if s != nil {
+			parseTT(data(s))
+		}
+		f.progOK = f.tt != nil
+		if f.progExists && !f.symbolic && f.dict.Get("Encoding") != nil {
+			// TrueTypeFontProgram.createCIDToNameTable runs after the
+			// tables are read
+			if f.tt != nil {
+				var ok bool
+				f.ttEncMap, ok = c.buildTTEncoding(f)
+				f.progOK = f.progOK && ok
+			}
+		}
+	case "CIDFontType0", "CIDFontType2":
+		if s := stream("FontFile2"); s != nil && f.subtype == "CIDFontType2" {
+			parseTT(data(s))
+			f.cidToGIDMap = c.readCIDToGIDMap(f)
+		} else if s := stream("FontFile3"); s != nil {
+			switch c.name(s.Dict.Get("Subtype")) {
+			case "CIDFontType0C":
+				parseCFFData(data(s))
+			case "OpenType":
+				d := data(s)
+				switch {
+				case d == nil:
+				case f.subtype == "CIDFontType2":
+					parseTT(d)
+					f.cidToGIDMap = c.readCIDToGIDMap(f)
+				default:
+					parseCFFData(openTypeCFFTable(d))
+				}
+			}
+		}
+		f.progOK = f.tt != nil || f.cff != nil
+	}
+}
+
+// openTypeCFFTable mirrors OpenTypeFontProgram.getCFFTable: the CFF table
+// found in the table directory, nil if there is none.
+func openTypeCFFTable(d []byte) []byte {
+	n, ok := u16(d, 4)
+	if !ok {
+		return nil
+	}
+	for i := range n {
+		rec := 12 + 16*i
+		if rec+16 > len(d) {
+			return nil
+		}
+		if string(d[rec:rec+4]) != "CFF " {
+			continue
+		}
+		off, _ := u32(d, rec+8)
+		length, _ := u32(d, rec+12)
+		if uint64(off) > uint64(len(d)) {
+			return nil
+		}
+		return d[off:min(uint64(off)+uint64(length), uint64(len(d)))]
+	}
+	return nil
 }
 
 // checkType0 checks a composite font: its CMap (6.2.11.3.3, 6.1.13-10),
@@ -296,8 +395,8 @@ func (c *checker) checkType0(f *fontInfo, depth int) {
 		}
 		data, err := c.doc.Decode(e)
 		if err == nil || len(data) > 0 {
-			info := parseCMap(data)
-			f.cmap = info
+			info := scanCMap(data)
+			f.cmap = c.loadCMap(e, data, 0)
 			l := loc(encObj, f.loc)
 			if info.maxCID > 65535 {
 				c.fail("6.1.13-10", l, "CID %d", info.maxCID)
@@ -408,66 +507,29 @@ func (c *checker) scanType3(f *fontInfo, s *contentScan) {
 	}
 }
 
-// cmapInfo describes the CMap of a composite font.
-type cmapInfo struct {
-	identity   bool
-	codespaces []codespace
-	ranges     []cidRange
-	maxCID     int64
-	wmode      int64
-	useCMap    string
-	unknown    bool
+// cmapScan holds the values of an embedded CMap program the CMap rules
+// check.
+type cmapScan struct {
+	maxCID  int64
+	wmode   int64
+	useCMap string
 }
 
-type codespace struct {
-	lo, hi []byte
-}
-
-type cidRange struct {
-	lo, hi uint32
-	n      int // byte length
-	cid    int64
-}
-
-func predefinedCMap(name string) *cmapInfo {
-	if name == "Identity-H" || name == "Identity-V" {
-		return &cmapInfo{identity: true}
-	}
-	return &cmapInfo{unknown: true}
-}
-
-// maxCMapRanges bounds the CID mappings kept per CMap; the maximum CID
-// (6.1.13-10) is computed over all of them.
-const maxCMapRanges = 10000
-
-// parseCMap reads the code space ranges, CID mappings, WMode and usecmap
-// of an embedded CMap.
-func parseCMap(data []byte) *cmapInfo {
-	info := &cmapInfo{}
+// scanCMap reads the maximum CID, WMode and usecmap of an embedded CMap.
+func scanCMap(data []byte) cmapScan {
+	var info cmapScan
 	for op, err := range pdf.ContentOperations(data, 0) {
 		if err != nil {
 			break
 		}
 		a := op.Operands
 		switch op.Operator {
-		case "endcodespacerange":
-			for i := 0; i+1 < len(a); i += 2 {
-				lo, _ := a[i].(pdf.String)
-				hi, _ := a[i+1].(pdf.String)
-				if len(lo.Value) > 0 && len(lo.Value) == len(hi.Value) {
-					info.codespaces = append(info.codespaces, codespace{lo.Value, hi.Value})
-				}
-			}
 		case "endcidrange":
 			for i := 0; i+2 < len(a); i += 3 {
 				lo, _ := a[i].(pdf.String)
 				hi, _ := a[i+1].(pdf.String)
 				cid, _ := pdf.AsInt(a[i+2])
-				r := cidRange{lo: beUint(lo.Value), hi: beUint(hi.Value), n: len(lo.Value), cid: cid}
-				if len(info.ranges) < maxCMapRanges {
-					info.ranges = append(info.ranges, r)
-				}
-				if top := cid + int64(r.hi) - int64(r.lo); top > info.maxCID {
+				if top := cid + int64(beUint(hi.Value)) - int64(beUint(lo.Value)); top > info.maxCID {
 					info.maxCID = top
 				}
 				if cid > info.maxCID {
@@ -476,13 +538,7 @@ func parseCMap(data []byte) *cmapInfo {
 			}
 		case "endcidchar":
 			for i := 0; i+1 < len(a); i += 2 {
-				code, _ := a[i].(pdf.String)
-				cid, _ := pdf.AsInt(a[i+1])
-				v := beUint(code.Value)
-				if len(info.ranges) < maxCMapRanges {
-					info.ranges = append(info.ranges, cidRange{lo: v, hi: v, n: len(code.Value), cid: cid})
-				}
-				if cid > info.maxCID {
+				if cid, _ := pdf.AsInt(a[i+1]); cid > info.maxCID {
 					info.maxCID = cid
 				}
 			}
@@ -509,101 +565,4 @@ func beUint(b []byte) uint32 {
 		v = v<<8 | uint32(x)
 	}
 	return v
-}
-
-// next decodes the next character code of a string.
-func (m *cmapInfo) next(data []byte) (uint32, int) {
-	if m.identity {
-		if len(data) < 2 {
-			return 0, 0
-		}
-		return uint32(data[0])<<8 | uint32(data[1]), 2
-	}
-	if m.unknown || len(m.codespaces) == 0 {
-		return 0, 0
-	}
-	for n := 1; n <= 4 && n <= len(data); n++ {
-		for _, cs := range m.codespaces {
-			if len(cs.lo) != n {
-				continue
-			}
-			in := true
-			for i := range n {
-				if data[i] < cs.lo[i] || data[i] > cs.hi[i] {
-					in = false
-					break
-				}
-			}
-			if in {
-				return beUint(data[:n]), n
-			}
-		}
-	}
-	return uint32(data[0]), 1
-}
-
-// cid maps a character code to a CID.
-func (m *cmapInfo) cid(code uint32) (int, bool) {
-	if m.identity {
-		return int(code), true
-	}
-	for _, r := range m.ranges {
-		if code >= r.lo && code <= r.hi {
-			return int(r.cid + int64(code-r.lo)), true
-		}
-	}
-	return 0, false
-}
-
-// isAGLName reports glyph names of the Adobe Glyph List. Only the names
-// of the Latin text encodings are known; uniXXXX and uXXXX[XX] names are
-// accepted as well.
-func isAGLName(n string) bool {
-	if _, ok := aglRune(n); ok {
-		return true
-	}
-	return false
-}
-
-// aglRune maps a glyph name to a Unicode code point.
-func aglRune(n string) (rune, bool) {
-	if r, ok := glyphRunes[n]; ok {
-		return r, true
-	}
-	if rest, ok := strings.CutPrefix(n, "uni"); ok && len(rest) == 4 {
-		if v, ok := hexRune(rest); ok {
-			return v, true
-		}
-	}
-	if rest, ok := strings.CutPrefix(n, "u"); ok && len(rest) >= 4 && len(rest) <= 6 {
-		if v, ok := hexRune(rest); ok {
-			return v, true
-		}
-	}
-	return 0, false
-}
-
-func hexRune(s string) (rune, bool) {
-	var v rune
-	for i := 0; i < len(s); i++ {
-		ch := s[i]
-		switch {
-		case ch >= '0' && ch <= '9':
-			v = v*16 + rune(ch-'0')
-		case ch >= 'A' && ch <= 'F':
-			v = v*16 + rune(ch-'A'+10)
-		default:
-			return 0, false
-		}
-	}
-	return v, true
-}
-
-func macRomanCode(name string) (int, bool) {
-	for i, n := range macRomanNames {
-		if n == name && n != "" {
-			return i, true
-		}
-	}
-	return 0, false
 }
