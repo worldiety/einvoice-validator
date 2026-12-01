@@ -374,3 +374,24 @@ func (p *parser) parsePatternStep() (patternStep, error) {
 	}
 	return s, nil
 }
+
+// RequiredLocalName returns the local name a node must have to match a
+// pattern with a single alternative, or "" if the pattern does not
+// constrain it. It allows indexing template rules by name.
+func (p *Pattern) RequiredLocalName() string {
+	if len(p.alts) != 1 {
+		return ""
+	}
+	pp := p.alts[0]
+	if len(pp.steps) == 0 {
+		return ""
+	}
+	t := pp.steps[len(pp.steps)-1].test
+	switch t.kind {
+	case testName, testElement, testAttribute:
+		if !t.anyLocal {
+			return t.local
+		}
+	}
+	return ""
+}

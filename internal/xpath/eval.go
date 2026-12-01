@@ -284,22 +284,39 @@ func (i *ifExpr) eval(c *Context) (Sequence, error) {
 type orExpr struct{ a, b expr }
 
 func (o *orExpr) eval(c *Context) (Sequence, error) {
-	ok, err := evalBool(c, o.a)
-	if err != nil || ok {
-		return boolSeq(ok), err
-	}
-	ok, err = evalBool(c, o.b)
+	ok, err := andOr(c, o.a, o.b, true)
 	return boolSeq(ok), err
+}
+
+// andOr evaluates "a and b" (decisive false) or "a or b" (decisive true)
+// as Saxon-HE does: the first operand first; if it raises a dynamic error,
+// the second is evaluated all the same and the error is raised only if the
+// second does not decide the result.
+func andOr(c *Context, a, b expr, decisive bool) (bool, error) {
+	v, err := evalBool(c, a)
+	if err == nil {
+		if v == decisive {
+			return decisive, nil
+		}
+		return evalBool(c, b)
+	}
+	if _, ok := err.(*Error); !ok {
+		return false, err
+	}
+	w, err2 := evalBool(c, b)
+	if err2 != nil {
+		return false, err2
+	}
+	if w == decisive {
+		return decisive, nil
+	}
+	return false, err
 }
 
 type andExpr struct{ a, b expr }
 
 func (o *andExpr) eval(c *Context) (Sequence, error) {
-	ok, err := evalBool(c, o.a)
-	if err != nil || !ok {
-		return boolSeq(ok), err
-	}
-	ok, err = evalBool(c, o.b)
+	ok, err := andOr(c, o.a, o.b, false)
 	return boolSeq(ok), err
 }
 

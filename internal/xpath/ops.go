@@ -3,6 +3,7 @@ package xpath
 import (
 	"math"
 	"math/big"
+	"strconv"
 	"strings"
 )
 
@@ -164,22 +165,19 @@ func cmpResult(op string, c int) bool {
 
 var generalToValue = map[string]string{"=": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
 
-// generalPair compares two atomized items of a general comparison.
+// generalPair compares two atomized items of a general comparison, with
+// the conversions of Saxon-HE 12.10 for untyped operands.
 func generalPair(op string, a, b Atomic, implicitTZ int) (bool, error) {
+	vop := generalToValue[op]
 	ua, ub := a.Type() == TUntypedAtomic, b.Type() == TUntypedAtomic
-	var err error
 	switch {
 	case ua && ub:
-		a, b = NewString(a.String()), NewString(b.String())
+		return cmpResult(vop, strings.Compare(a.String(), b.String())), nil
 	case ua:
-		a, err = castUntypedFor(a, b)
+		return untypedAgainst(a.String(), vop, b, implicitTZ, false)
 	case ub:
-		b, err = castUntypedFor(b, a)
+		return untypedAgainst(b.String(), vop, a, implicitTZ, true)
 	}
-	if err != nil {
-		return false, err
-	}
-	vop := generalToValue[op]
 	c, err := compareAtomic(a, b, vop != "eq" && vop != "ne", implicitTZ)
 	if err != nil {
 		return false, err
@@ -187,19 +185,146 @@ func generalPair(op string, a, b Atomic, implicitTZ int) (bool, error) {
 	return cmpResult(vop, c), nil
 }
 
-func castUntypedFor(u, other Atomic) (Atomic, error) {
-	t := other.Type()
-	switch {
-	case t.isNumeric():
-		f, ok := ParseDouble(u.String())
-		if !ok {
-			return nil, castErr(u, TDouble)
-		}
-		return Double(f), nil
-	case t.isStringLike():
-		return NewString(u.String()), nil
+func inverseOp(op string) string {
+	switch op {
+	case "lt":
+		return "gt"
+	case "le":
+		return "ge"
+	case "gt":
+		return "lt"
+	case "ge":
+		return "le"
 	}
-	return Cast(u, t.primitive())
+	return op
+}
+
+func isNaNAtomic(a Atomic) bool {
+	switch x := a.(type) {
+	case Double:
+		return math.IsNaN(float64(x))
+	case Float:
+		return math.IsNaN(float64(x))
+	}
+	return false
+}
+
+func untypedAgainst(u, op string, other Atomic, tz int, untypedRight bool) (bool, error) {
+	opLeft := op
+	if untypedRight {
+		opLeft = inverseOp(op)
+	}
+	if _, numeric := numKind(other); numeric {
+		if isNaNAtomic(other) {
+			return op == "ne", nil
+		}
+		ord, err := untypedNumericCompare(u, other)
+		if err != nil {
+			return false, err
+		}
+		return cmpResult(opLeft, ord), nil
+	}
+	if other.Type().isStringLike() {
+		return cmpResult(opLeft, strings.Compare(u, other.String())), nil
+	}
+	conv, err := Cast(Untyped(u), other.Type().primitive())
+	if err != nil {
+		return false, err
+	}
+	c, err := compareAtomic(conv, other, op != "eq" && op != "ne", tz)
+	if err != nil {
+		return false, err
+	}
+	return cmpResult(opLeft, c), nil
+}
+
+// untypedNumericCompare compares an untyped value with a number as Saxon's
+// UntypedNumericComparer does: quick decisions from the integer part, 64-bit
+// integer comparison for plain integers, and Java's Double.compare (in which
+// -0 is less than 0 and NaN is above everything) otherwise.
+func untypedNumericCompare(untyped string, number Atomic) (int, error) {
+	d1 := numberOf(number)
+	text := trimXMLSpace(untyped)
+	simple := true
+	whole := 0
+	firstDigit := -1
+	points := 0
+	negative := false
+	for _, c := range text {
+		switch {
+		case c >= '0' && c <= '9':
+			if firstDigit < 0 {
+				firstDigit = int(c - '0')
+			}
+			if points == 0 {
+				whole++
+			}
+		case c == '-':
+			if negative || whole > 0 || points > 0 {
+				simple = false
+			}
+			negative = true
+		case c == '.':
+			if points > 0 {
+				simple = false
+			}
+			points = 1
+		default:
+			simple = false
+		}
+		if !simple {
+			break
+		}
+	}
+	simple = simple && firstDigit >= 0
+	if simple && whole >= 1 && whole <= 10 {
+		scale := math.Pow(10, float64(whole-1))
+		lower, upper := float64(firstDigit)*scale, float64(firstDigit+1)*scale
+		if negative {
+			lower, upper = -upper, -lower
+		}
+		if upper < d1 {
+			return -1, nil
+		}
+		if lower > d1 {
+			return 1, nil
+		}
+	}
+	if i, ok := number.(Integer); ok && simple && points == 0 && whole <= 15 && i.V.IsInt64() {
+		l0, err := strconv.ParseInt(text, 10, 64)
+		if err == nil {
+			return cmpInt64(l0, i.V.Int64()), nil
+		}
+	}
+	d0, ok := ParseDouble(untyped)
+	if !ok {
+		return 0, castErr(Untyped(untyped), TDouble)
+	}
+	return javaDoubleCompare(d0, d1), nil
+}
+
+func javaDoubleCompare(a, b float64) int {
+	an, bn := math.IsNaN(a), math.IsNaN(b)
+	switch {
+	case an && bn:
+		return 0
+	case an:
+		return 1
+	case bn:
+		return -1
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	sa, sb := math.Signbit(a), math.Signbit(b)
+	switch {
+	case sa && !sb:
+		return -1
+	case !sa && sb:
+		return 1
+	}
+	return 0
 }
 
 // arithmetic applies a binary arithmetic operator.
