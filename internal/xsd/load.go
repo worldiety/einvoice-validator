@@ -729,7 +729,6 @@ func (l *loader) simpleRestriction(t *simpleType, r *schemaElem, contentBase *si
 	l.applyFacets(t, base, kids)
 }
 
-
 var facetNames = map[string]bool{
 	"length": true, "minLength": true, "maxLength": true, "pattern": true, "enumeration": true,
 	"whiteSpace": true, "maxInclusive": true, "maxExclusive": true, "minInclusive": true,

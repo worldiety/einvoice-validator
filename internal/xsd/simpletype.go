@@ -55,9 +55,9 @@ type facets struct {
 	length, minLength, maxLength int // -1 if absent
 	totalDigits, fractionDigits  int // -1 if absent
 	// patterns: the value must match one pattern of every step.
-	patterns [][]*pattern
-	enum     []value
-	enumLex  []string
+	patterns                           [][]*pattern
+	enum                               []value
+	enumLex                            []string
 	minIncl, maxIncl, minExcl, maxExcl *bound
 }
 
