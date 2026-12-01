@@ -68,7 +68,7 @@ func TestVeraPDFCorpus(t *testing.T) {
 		profileClauses[clause] = append(profileClauses[clause], r.ID)
 	}
 	type stat struct {
-		failAgree, failMiss, failUncovered, passAgree, passFalse int
+		failAgree, failCross, failMiss, failUncovered, passAgree, passFalse int
 	}
 	stats := map[string]*stat{}
 	ruleHits := map[string]int{}
@@ -137,11 +137,16 @@ func TestVeraPDFCorpus(t *testing.T) {
 				stats[clause] = st
 			}
 			_, known := knownCorpusDisagreements[name]
+			own := slices.ContainsFunc(hit, func(id string) bool { return strings.HasPrefix(id, clause+"-") })
 			switch m[3] {
 			case "fail":
 				switch {
 				case len(hit) > 0:
-					st.failAgree++
+					if own {
+						st.failAgree++
+					} else {
+						st.failCross++
+					}
 					for _, h := range hit {
 						ruleHits[h]++
 					}
@@ -189,17 +194,18 @@ func TestVeraPDFCorpus(t *testing.T) {
 	var lines []string
 	for _, clause := range slices.SortedFunc(maps.Keys(stats), compareRuleIDs) {
 		s := stats[clause]
-		lines = append(lines, fmt.Sprintf("%-12s fail: %3d agree %3d missed %3d not covered | pass: %3d agree %3d false positive",
-			clause, s.failAgree, s.failMiss, s.failUncovered, s.passAgree, s.passFalse))
+		lines = append(lines, fmt.Sprintf("%-12s fail: %3d agree %3d via other clause %3d missed %3d not covered | pass: %3d agree %3d false positive",
+			clause, s.failAgree, s.failCross, s.failMiss, s.failUncovered, s.passAgree, s.passFalse))
 		total.failAgree += s.failAgree
+		total.failCross += s.failCross
 		total.failMiss += s.failMiss
 		total.failUncovered += s.failUncovered
 		total.passAgree += s.passAgree
 		total.passFalse += s.passFalse
 	}
 	t.Logf("per clause:\n%s", strings.Join(lines, "\n"))
-	t.Logf("total: fail files %d agree, %d missed, %d not covered; pass files %d agree, %d false positives",
-		total.failAgree, total.failMiss, total.failUncovered, total.passAgree, total.passFalse)
+	t.Logf("total: fail files %d agree (%d more only via a rule of another clause, see crossClause), %d missed, %d not covered; pass files %d agree, %d false positives",
+		total.failAgree, total.failCross, total.failMiss, total.failUncovered, total.passAgree, total.passFalse)
 	var ruleLines []string
 	for _, id := range ImplementedRules() {
 		ruleLines = append(ruleLines, fmt.Sprintf("%-14s triggered by %3d fail files, %3d pass files", id, ruleHits[id], ruleFalse[id]))
