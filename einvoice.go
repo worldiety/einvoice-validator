@@ -41,12 +41,13 @@ const (
 
 // Sources.
 const (
-	SourceXML        = report.SourceXML
-	SourceSchema     = report.SourceSchema
-	SourceSchematron = report.SourceSchematron
-	SourcePDF        = report.SourcePDF
-	SourcePDFA       = report.SourcePDFA
-	SourceFacturX    = report.SourceFacturX
+	SourceXML         = report.SourceXML
+	SourceSchema      = report.SourceSchema
+	SourceSchematron  = report.SourceSchematron
+	SourcePDF         = report.SourcePDF
+	SourcePDFA        = report.SourcePDFA
+	SourceFacturX     = report.SourceFacturX
+	SourceCalculation = report.SourceCalculation
 )
 
 // Format is the container format of a validated document.
@@ -87,6 +88,9 @@ const (
 type Options struct {
 	// SkipPDFA disables the PDF/A-3 checks of PDF files.
 	SkipPDFA bool
+	// SkipCalculation disables the recalculation of the totals (Mustang's
+	// arithmetic check).
+	SkipCalculation bool
 	// MaxDepth limits the element nesting of XML documents; 0 means 1000.
 	MaxDepth int
 	// Now fixes fn:current-dateTime() for the rules; zero means the time of

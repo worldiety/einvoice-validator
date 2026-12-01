@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/worldiety/einvoice-validator/internal/calc"
 	"github.com/worldiety/einvoice-validator/internal/dom"
 	"github.com/worldiety/einvoice-validator/internal/report"
 	"github.com/worldiety/einvoice-validator/internal/svrl"
@@ -173,6 +174,9 @@ func (v *Validator) validateXML(ctx context.Context, data []byte, r *Report, emb
 		if err := v.runStylesheet(ctx, doc, path, rs, true, r); err != nil {
 			return err
 		}
+	}
+	if !v.opts.SkipCalculation {
+		r.Findings = append(r.Findings, calc.Check(doc)...)
 	}
 	return nil
 }

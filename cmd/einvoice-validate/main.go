@@ -57,6 +57,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	format := fs.String("format", "text", "output format: text or json")
 	skipPDFA := fs.Bool("skip-pdfa", false, "do not check PDF/A conformance of PDF files")
+	skipCalc := fs.Bool("skip-calculation", false, "do not recalculate the invoice totals")
 	minSeverity := fs.String("min-severity", "information", "lowest severity printed in text output: information, warning or error")
 	extract := fs.String("extract", "", "write the invoice XML embedded in a PDF to this file")
 	versions := fs.Bool("versions", false, "print the versions of the embedded rule sets and exit")
@@ -96,7 +97,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	v := einvoice.New(einvoice.Options{SkipPDFA: *skipPDFA})
+	v := einvoice.New(einvoice.Options{SkipPDFA: *skipPDFA, SkipCalculation: *skipCalc})
 	status := 0
 	var reports []jsonReport
 	for _, name := range fs.Args() {

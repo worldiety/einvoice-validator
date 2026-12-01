@@ -71,6 +71,7 @@ func TestMutations(t *testing.T) {
 		{"Factur-X EXTENDED", xr, "urn:cen.eu:en16931:2017#conformant#urn:factur-x.eu:1p0:extended", true, "Factur-X 1.09.2 EXTENDED", "", 0},
 		{"Factur-X BASIC rejects EN 16931 elements", xr, "urn:cen.eu:en16931:2017#compliant#urn:factur-x.eu:1p0:basic", false, "Factur-X 1.09.2 BASIC", "cvc-complex-type.2.4.a", einvoice.Error},
 		{"schema violation", "<ram:BuyerReference>", "<ram:Unknown/><ram:BuyerReference>", false, "EN16931 XRechnung (CII)", "cvc-complex-type.2.4.a", einvoice.Error},
+		{"price does not match the line total", "<ram:ChargeAmount>288.79</ram:ChargeAmount>", "<ram:ChargeAmount>288.70</ram:ChargeAmount>", true, "EN16931 XRechnung (CII)", "CALC-PAYABLE", einvoice.Warning},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -104,6 +105,30 @@ func TestMutations(t *testing.T) {
 			}
 			t.Errorf("no finding %s:\n%s", c.want, r)
 		})
+	}
+}
+
+func TestSkipCalculation(t *testing.T) {
+	base, err := os.ReadFile("testdata/xrechnung-testsuite/instances/standard/01.01a-INVOICE_uncefact.xml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(strings.Replace(string(base), "<ram:BilledQuantity unitCode=\"XPP\">1</ram:BilledQuantity>", "<ram:BilledQuantity unitCode=\"XPP\">2</ram:BilledQuantity>", 1))
+	for _, skip := range []bool{false, true} {
+		r, err := einvoice.New(einvoice.Options{SkipCalculation: skip}).Validate(t.Context(), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var calc []einvoice.Finding
+		for _, f := range r.Findings {
+			if f.Source == einvoice.SourceCalculation {
+				calc = append(calc, f)
+			}
+		}
+		if skip && len(calc) != 0 || !skip && (len(calc) != 1 ||
+			calc[0].Message != "Payable total in XML is 336.90, but calculated total is 645.91 with tax basis 603.65 and with positions 603.65 = 577.58 + 26.07") {
+			t.Errorf("skip %v: calculation findings %v", skip, calc)
+		}
 	}
 }
 
