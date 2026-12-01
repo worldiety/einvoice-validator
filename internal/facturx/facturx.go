@@ -14,30 +14,41 @@
 //
 // Findings have the source [report.SourceFacturX] and these rule IDs:
 //
-//	FX-PDF-01         error    the document is not a PDF/A-3 file (pdfaid:part is not 3)
+//	FX-PDF-01         error    the document is neither PDF/A-3 nor PDF/A-4f (BR-HYBRID-02)
+//	FX-PDF-02         warning  PDF/A-4f: the PDF/A conformance is not checked
 //	FX-ATTACHMENT-01  error    no embedded invoice file with a known name
 //	FX-ATTACHMENT-02  error    the invoice file specification is not in the AF array of the catalog
 //	FX-ATTACHMENT-03  error    AFRelationship is missing or not Data, Source or Alternative
 //	FX-ATTACHMENT-04  error    the MIME type (Subtype of the embedded file) is not text/xml or application/xml
 //	FX-ATTACHMENT-05  warning  the embedded file has no /Params /ModDate, or it is not a valid date
 //	FX-ATTACHMENT-06  error    the embedded file stream is missing or cannot be decoded
-//	FX-ATTACHMENT-07  warning  more than one embedded invoice file
+//	FX-ATTACHMENT-07  warning  more than one embedded invoice file (error if their contents differ)
 //	FX-ATTACHMENT-08  error    the file name differs from the specified name in letter case
 //	FX-ATTACHMENT-09  error    the invoice is not listed in the EmbeddedFiles name tree
+//	FX-ATTACHMENT-10  warning  the AFRelationship does not follow the table of the specification (BR-HYBRID-11)
+//	FX-ATTACHMENT-11  info     a supporting document has a file type outside the list of the specification
 //	FX-XMP-01         error    the catalog has no XMP metadata or it cannot be parsed
 //	FX-XMP-02         error    the XMP metadata has no Factur-X/ZUGFeRD properties
 //	FX-XMP-03         error    DocumentType is missing or invalid
-//	FX-XMP-04         error    DocumentFileName is missing or differs from the attachment name
+//	FX-XMP-04         error    DocumentFileName is missing or not a specified name (BR-HYBRID-08)
 //	FX-XMP-05         error    Version is missing or invalid (XRECHNUNG may state the XRechnung version, e.g. 3.0)
 //	FX-XMP-06         error    ConformanceLevel is missing or invalid
 //	FX-XMP-07         error    no PDF/A extension schema describes the Factur-X/ZUGFeRD properties
 //	FX-XMP-08         warning  the ConformanceLevel XRECHNUNG is used without the DocumentFileName xrechnung.xml
+//	FX-XMP-09         warning  DocumentFileName differs from the attachment name (BR-HYBRID-14)
+//	FX-XMP-10         error    the Factur-X extension schema does not use the prefix fx (BR-HYBRID-05)
 //	FX-XML-01         error    the embedded invoice is not well-formed XML
 //	FX-XML-02         error    the root element does not fit the attachment (CII invoice, ZUGFeRD 1.0 or Order-X)
-//	FX-PROFILE-01     warning  the XMP ConformanceLevel does not match the guideline ID of the XML
+//	FX-PROFILE-01     warning  the XMP ConformanceLevel does not match the guideline ID of the XML (BR-HYBRID-15)
+//	FX-PROFILE-02     error    the profile is not allowed between seller and buyer of the same country
+//	                           (BR-HYBRID-DE-01, BR-HYBRID-DE-02, BR-HYBRID-FR-01)
+//
+// The BR-HYBRID rules are the business rules for hybrid documents of the
+// Factur-X specification (1.07.2, annex 3.d), which ZUGFeRD shares.
 package facturx
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -75,6 +86,14 @@ type Invoice struct {
 	AFRelationship string
 	// XML is the decoded content of the embedded file.
 	XML []byte
+	// SellerCountry and BuyerCountry are the country codes of the postal
+	// addresses of seller (BT-40) and buyer (BT-55) in the XML, if any.
+	SellerCountry, BuyerCountry string
+}
+
+// Domestic reports whether seller and buyer are both in country.
+func (inv *Invoice) Domestic(country string) bool {
+	return inv != nil && inv.SellerCountry == country && inv.BuyerCountry == country
 }
 
 // Metadata are the Factur-X/ZUGFeRD properties and the PDF/A
@@ -93,7 +112,7 @@ type Metadata struct {
 // Options configure [Check].
 type Options struct {
 	// PDFA also runs the PDF/A-3b checks of package pdfa; their findings
-	// are added to the result.
+	// are added to the result. They do not run for PDF/A-4f documents.
 	PDFA bool
 	// Limits bound the PDF parser.
 	Limits pdf.Limits
@@ -123,14 +142,19 @@ func Check(data []byte, opts Options) (*Result, error) {
 	c.checkMetadata()
 	c.findInvoice()
 	if inv, md := c.res.Invoice, c.res.Metadata; inv != nil && md.DocumentFileName != "" && md.DocumentFileName != inv.FileName {
-		c.add(report.Error, "FX-XMP-04", locOf(c.attachment.spec, inv.FileName),
-			"the XMP DocumentFileName %q differs from the name of the embedded invoice %q", md.DocumentFileName, inv.FileName)
+		c.add(report.Warning, "FX-XMP-09", locOf(c.attachment.spec, inv.FileName),
+			"[BR-HYBRID-14] the XMP DocumentFileName %q differs from the name of the embedded invoice %q", md.DocumentFileName, inv.FileName)
 	}
 	c.checkInvoiceXML()
+	c.checkRelationship()
 	findings := c.res.Findings
-	if opts.PDFA {
+	switch {
+	case opts.PDFA && c.res.Metadata.PDFAPart == 4:
+		c.add(report.Warning, "FX-PDF-02", "metadata", "the document is a PDF/A-4f file, which BR-HYBRID-02 allows; its PDF/A conformance is not checked, only PDF/A-3 is")
+		findings = append(c.res.Findings, doc.Findings()...)
+	case opts.PDFA:
 		findings = append(findings, pdfa.Check(doc, pdfa.Options{})...)
-	} else {
+	default:
 		findings = append(findings, doc.Findings()...)
 	}
 	c.res.Findings = findings
@@ -143,6 +167,8 @@ type checker struct {
 	xmp *pdfa.XMP
 	// expected describes the attachment the XMP namespace expects
 	attachment *attachment
+	// profile is the conformance level of the invoice XML, else of the XMP
+	profile string
 }
 
 func (c *checker) add(sev report.Severity, id, loc, format string, args ...any) {
@@ -207,7 +233,9 @@ func (c *checker) findInvoice() {
 	cat := c.doc.Catalog()
 	var atts []*attachment
 	var otherXML []string // XML attachments with other names
+	var others []*attachment
 	byKey := map[any]*attachment{}
+	otherKeys := map[any]bool{}
 	add := func(spec pdf.Object, treeName string, inAF bool) {
 		d, ok := c.doc.Resolve(spec).(pdf.Dict)
 		if !ok {
@@ -221,6 +249,10 @@ func (c *checker) findInvoice() {
 			if _, known := canonical(treeName); !known {
 				if strings.HasSuffix(strings.ToLower(name), ".xml") && !slices.Contains(otherXML, name) {
 					otherXML = append(otherXML, name)
+				}
+				if key := specKey(spec); !otherKeys[key] {
+					otherKeys[key] = true
+					others = append(others, &attachment{spec: spec, dict: d, name: name})
 				}
 				return
 			}
@@ -246,6 +278,7 @@ func (c *checker) findInvoice() {
 			add(v, pdf.DecodeText([]byte(k)), false)
 		}
 	}
+	c.checkSupportingDocuments(others)
 	if len(atts) == 0 {
 		msg := "the PDF has no embedded invoice (factur-x.xml, zugferd-invoice.xml, ZUGFeRD-invoice.xml, xrechnung.xml or order-x.xml)"
 		switch len(otherXML) {
@@ -276,7 +309,16 @@ func (c *checker) findInvoice() {
 		for _, a := range atts {
 			names = append(names, a.name)
 		}
-		c.add(report.Warning, "FX-ATTACHMENT-07", "catalog", "more than one embedded invoice: %s", strings.Join(names, ", "))
+		// identical copies (such as factur-x.xml next to zugferd-invoice.xml
+		// for older readers) are tolerated; different contents make the
+		// invoice ambiguous
+		first := c.content(atts[0])
+		differ := slices.ContainsFunc(atts[1:], func(b *attachment) bool { return !bytes.Equal(first, c.content(b)) })
+		if differ {
+			c.add(report.Error, "FX-ATTACHMENT-07", "catalog", "[BR-HYBRID-12] the PDF embeds more than one invoice with different contents (%s); only one invoice file is allowed, and receivers may read another one than %s", strings.Join(names, ", "), atts[0].name)
+		} else {
+			c.add(report.Warning, "FX-ATTACHMENT-07", "catalog", "more than one embedded invoice: %s; only one invoice file is allowed, the copies are identical", strings.Join(names, ", "))
+		}
 	}
 	a := atts[0]
 	c.attachment = a
@@ -302,15 +344,7 @@ func (c *checker) findInvoice() {
 	default:
 		c.add(report.Error, "FX-ATTACHMENT-03", l, "the AFRelationship of %s is %s, expected Data, Source or Alternative", a.name, inv.AFRelationship)
 	}
-	ef, _ := c.doc.Resolve(a.dict.Get("EF")).(pdf.Dict)
-	var stObj pdf.Object
-	for _, k := range []pdf.Name{"UF", "F"} {
-		if _, ok := c.doc.Resolve(ef.Get(k)).(*pdf.Stream); ok {
-			stObj = ef.Get(k)
-			break
-		}
-	}
-	st, _ := c.doc.Resolve(stObj).(*pdf.Stream)
+	stObj, st := c.embeddedFile(a.dict)
 	if st == nil {
 		c.add(report.Error, "FX-ATTACHMENT-06", l, "the file specification of %s has no embedded file stream", a.name)
 		return
@@ -342,6 +376,67 @@ func (c *checker) findInvoice() {
 		}
 	}
 	inv.XML = data
+}
+
+// embeddedFile returns the embedded file stream of a file specification
+// (EF /UF, else EF /F) and its reference.
+func (c *checker) embeddedFile(d pdf.Dict) (pdf.Object, *pdf.Stream) {
+	ef, _ := c.doc.Resolve(d.Get("EF")).(pdf.Dict)
+	for _, k := range []pdf.Name{"UF", "F"} {
+		if st, ok := c.doc.Resolve(ef.Get(k)).(*pdf.Stream); ok {
+			return ef.Get(k), st
+		}
+	}
+	return nil, nil
+}
+
+// content returns the decoded embedded file of an attachment, or nil.
+func (c *checker) content(a *attachment) []byte {
+	_, st := c.embeddedFile(a.dict)
+	if st == nil {
+		return nil
+	}
+	data, _ := c.doc.Decode(st)
+	return data
+}
+
+// Supporting documents may have these file types (Factur-X 1.07.2, 6.4:
+// PDF, TXT, GIF, TIFF, JPG, CSV, XML, JSON, XLSX, ODS). PNG is missing from
+// that list but named as an example in the same section, allowed for
+// BT-125 by EN 16931 and used by the official ZUGFeRD examples, so it is
+// accepted; so is the EDIFACT representation (.edi) the section describes.
+var (
+	supportingMIME = []string{"application/pdf", "text/plain", "image/gif", "image/tiff", "image/jpeg", "image/png",
+		"text/csv", "text/xml", "application/xml", "application/json",
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.oasis.opendocument.spreadsheet"}
+	supportingExt = []string{"pdf", "txt", "gif", "tif", "tiff", "jpg", "jpeg", "png", "csv", "xml", "json", "xlsx", "ods", "edi"}
+)
+
+// checkSupportingDocuments reports supporting documents of a file type the
+// specification does not list. The PDF/A rules (6.8) check their file
+// specifications.
+func (c *checker) checkSupportingDocuments(others []*attachment) {
+	for _, o := range others {
+		mime := ""
+		if _, st := c.embeddedFile(o.dict); st != nil {
+			if sub, ok := c.doc.Resolve(st.Dict.Get("Subtype")).(pdf.Name); ok {
+				mime = strings.ToLower(string(sub))
+			}
+		}
+		ext := ""
+		if i := strings.LastIndexByte(o.name, '.'); i >= 0 {
+			ext = strings.ToLower(o.name[i+1:])
+		}
+		if mime != "" && slices.Contains(supportingMIME, mime) || mime == "" && slices.Contains(supportingExt, ext) {
+			continue
+		}
+		what := mime
+		if what == "" {
+			what = "no MIME type"
+		}
+		c.add(report.Information, "FX-ATTACHMENT-11", locOf(o.spec, "file specification "+o.name),
+			"the supporting document %s (%s) is not of a file type the specification lists for attachments (PDF, TXT, GIF, TIFF, JPG, CSV, XML, JSON, XLSX, ODS)", o.name, what)
+	}
 }
 
 func locOf(o pdf.Object, fallback string) string {
@@ -439,8 +534,14 @@ func (c *checker) checkMetadata() {
 		fmt.Sscan(strings.TrimSpace(v), &md.PDFAPart)
 	}
 	md.PDFAConformance, _, _, _ = x.Property("http://www.aiim.org/pdfa/ns/id/", "conformance")
-	if md.PDFAPart != 3 {
-		c.add(report.Error, "FX-PDF-01", l, "ZUGFeRD and Factur-X invoices must be PDF/A-3 files, pdfaid:part is %d", md.PDFAPart)
+	switch {
+	case md.PDFAPart == 3:
+	case md.PDFAPart == 4 && strings.EqualFold(strings.TrimSpace(md.PDFAConformance), "F"):
+		// BR-HYBRID-02: PDF/A-4f is allowed as well
+	case md.PDFAPart == 4:
+		c.add(report.Error, "FX-PDF-01", l, "[BR-HYBRID-02] ZUGFeRD and Factur-X invoices must be PDF/A-3 or PDF/A-4f files, this is PDF/A-4 with conformance %q", md.PDFAConformance)
+	default:
+		c.add(report.Error, "FX-PDF-01", l, "[BR-HYBRID-02] ZUGFeRD and Factur-X invoices must be PDF/A-3 or PDF/A-4f files, pdfaid:part is %d", md.PDFAPart)
 	}
 	for _, ns := range namespaceOrder {
 		if x.HasNamespace(ns) {
@@ -473,7 +574,7 @@ func (c *checker) checkMetadata() {
 	case !okName:
 		c.add(report.Error, "FX-XMP-04", l, "the XMP metadata has no %s DocumentFileName", prof.name)
 	case !slices.Contains(prof.files, md.DocumentFileName):
-		c.add(report.Error, "FX-XMP-04", l, "the DocumentFileName %q is invalid for %s, expected %s", md.DocumentFileName, prof.name, strings.Join(prof.files, " or "))
+		c.add(report.Error, "FX-XMP-04", l, "[BR-HYBRID-08] the DocumentFileName %q is invalid for %s, expected %s", md.DocumentFileName, prof.name, strings.Join(prof.files, " or "))
 	}
 	switch {
 	case !okVersion:
@@ -496,7 +597,7 @@ func (c *checker) checkMetadata() {
 	}
 	declared, ok := x.ExtensionProperties(ns)
 	if !ok {
-		c.add(report.Error, "FX-XMP-07", l, "no PDF/A extension schema describes the namespace %s", ns)
+		c.add(report.Error, "FX-XMP-07", l, "[BR-HYBRID-03] no PDF/A extension schema describes the namespace %s", ns)
 		return
 	}
 	var missing []string
@@ -506,7 +607,12 @@ func (c *checker) checkMetadata() {
 		}
 	}
 	if len(missing) > 0 {
-		c.add(report.Error, "FX-XMP-07", l, "the PDF/A extension schema of %s does not describe %s", ns, strings.Join(missing, ", "))
+		c.add(report.Error, "FX-XMP-07", l, "[BR-HYBRID-03] the PDF/A extension schema of %s does not describe %s", ns, strings.Join(missing, ", "))
+	}
+	if ns == NamespaceFacturX {
+		if prefix, ok := x.ExtensionPrefix(ns); ok && prefix != "fx" {
+			c.add(report.Error, "FX-XMP-10", l, "[BR-HYBRID-05] the prefix of the Factur-X extension schema is %q, it must be fx", prefix)
+		}
 	}
 }
 
@@ -566,18 +672,108 @@ func (c *checker) checkInvoiceXML() {
 		c.add(report.Error, "FX-XML-02", l, "the root element of %s is %s, expected {%s}%s", inv.FileName, got, wantNS, wantLocal)
 		return
 	}
+	inv.SellerCountry = partyCountry(e, "SellerTradeParty")
+	inv.BuyerCountry = partyCountry(e, "BuyerTradeParty")
+	level := c.res.Metadata.ConformanceLevel
+	id := guidelineID(e)
+	xmlLevel, known := guidelineLevel(id)
+	if known && level != "" && xmlLevel != level {
+		c.add(report.Warning, "FX-PROFILE-01", l, "[BR-HYBRID-15] the XMP ConformanceLevel is %q, but the invoice declares the guideline %q (%s)", level, id, xmlLevel)
+	}
+	if !known {
+		xmlLevel = level
+	}
+	c.profile = xmlLevel
+	switch {
+	case inv.Domestic("DE") && (xmlLevel == "MINIMUM" || xmlLevel == "BASIC WL") && documentTypeCode(e) != "751":
+		// Factur-X 1.07.2, 5.3: in Germany these profiles may only be used
+		// as accounting aid (type code 751), they are no invoices
+		rule := "BR-HYBRID-DE-01"
+		if xmlLevel == "BASIC WL" {
+			rule = "BR-HYBRID-DE-02"
+		}
+		c.add(report.Error, "FX-PROFILE-02", l, "[%s] seller and buyer are in Germany, so the profile %s must not be used for an invoice; it does not meet German VAT law (use BASIC or higher, or type code 751 for an accounting aid)", rule, xmlLevel)
+	case inv.Domestic("FR") && xmlLevel == "XRECHNUNG":
+		c.add(report.Error, "FX-PROFILE-02", l, "[BR-HYBRID-FR-01] seller and buyer are in France, so the profile XRECHNUNG must not be used")
+	}
+}
+
+// checkRelationship compares the AFRelationship of the invoice with the
+// table of the specification (Factur-X 1.07.2, 6.2.2): Data for MINIMUM and
+// BASIC WL, Alternative for XRECHNUNG and, in Germany, for BASIC, EN 16931
+// and EXTENDED (elsewhere Data, Source or Alternative, which
+// FX-ATTACHMENT-03 checks). The German column applies when the seller is
+// in Germany.
+func (c *checker) checkRelationship() {
+	inv := c.res.Invoice
+	if inv == nil {
+		return
+	}
+	switch inv.AFRelationship {
+	case "Data", "Source", "Alternative":
+	default:
+		return // FX-ATTACHMENT-03
+	}
 	level := c.res.Metadata.ConformanceLevel
 	if level == "" {
-		return
+		level = c.profile
 	}
-	id := guidelineID(e)
-	if id == "" {
-		return
+	want := ""
+	switch level {
+	case "MINIMUM", "BASIC WL":
+		want = "Data"
+	case "XRECHNUNG":
+		want = "Alternative"
+	case "BASIC", "EN 16931", "EXTENDED":
+		if inv.SellerCountry == "DE" {
+			want = "Alternative"
+		}
 	}
-	want, known := guidelineLevel(id)
-	if known && want != level {
-		c.add(report.Warning, "FX-PROFILE-01", l, "the XMP ConformanceLevel is %q, but the invoice declares the guideline %q (%s)", level, id, want)
+	if want != "" && inv.AFRelationship != want {
+		where := ""
+		if want == "Alternative" && level != "XRECHNUNG" {
+			where = " for a seller in Germany"
+		}
+		c.add(report.Warning, "FX-ATTACHMENT-10", locOf(c.attachment.spec, inv.FileName),
+			"[BR-HYBRID-11] the AFRelationship of the invoice is %s, the specification requires %s for the profile %s%s", inv.AFRelationship, want, level, where)
 	}
+}
+
+// partyCountry returns the country of the postal address of a trade party
+// of the header agreement (CII and ZUGFeRD 1.0 element names).
+func partyCountry(root *dom.Node, party string) string {
+	n := child(root, "SupplyChainTradeTransaction", "SpecifiedSupplyChainTradeTransaction")
+	n = child(n, "ApplicableHeaderTradeAgreement", "ApplicableSupplyChainTradeAgreement")
+	n = child(n, party)
+	n = child(n, "PostalTradeAddress")
+	n = child(n, "CountryID")
+	if n == nil {
+		return ""
+	}
+	return strings.ToUpper(strings.TrimSpace(n.StringValue()))
+}
+
+// documentTypeCode returns the type code (BT-3) of the document.
+func documentTypeCode(root *dom.Node) string {
+	n := child(root, "ExchangedDocument", "HeaderExchangedDocument")
+	n = child(n, "TypeCode")
+	if n == nil {
+		return ""
+	}
+	return strings.TrimSpace(n.StringValue())
+}
+
+// child returns the first child element with one of the local names.
+func child(n *dom.Node, names ...string) *dom.Node {
+	if n == nil {
+		return nil
+	}
+	for c := range n.ChildElements() {
+		if slices.Contains(names, c.LocalName()) {
+			return c
+		}
+	}
+	return nil
 }
 
 // guidelineLevel maps a guideline ID to an XMP conformance level; the

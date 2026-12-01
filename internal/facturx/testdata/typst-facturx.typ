@@ -4,7 +4,7 @@
 
 #pdf.attach(
   "factur-x.xml",
-  relationship: "data",
+  relationship: "alternative",
   mime-type: "text/xml",
   description: "Factur-X invoice",
 )

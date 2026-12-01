@@ -94,7 +94,7 @@ func TestMultipleAttachments(t *testing.T) {
 			atts: []att{mod(inv, func(a *att) { a.data = "<broken"; a.noNames = true }), inv},
 			want: []string{"FX-ATTACHMENT-07"}},
 		{name: "only a misnamed invoice", atts: []att{pdfAtt, mod(inv, func(a *att) { a.name = "rechnung.xml" })}, want: []string{"FX-ATTACHMENT-01"}, invoice: -1},
-		{name: "invoice name in other letter case", atts: []att{mod(inv, func(a *att) { a.name = "Factur-X.xml" }), pdfAtt}, want: []string{"FX-ATTACHMENT-08", "FX-XMP-04"}},
+		{name: "invoice name in other letter case", atts: []att{mod(inv, func(a *att) { a.name = "Factur-X.xml" }), pdfAtt}, want: []string{"FX-ATTACHMENT-08", "FX-XMP-09"}},
 		{name: "invoice only in the AF array", atts: []att{mod(inv, func(a *att) { a.noNames = true }), pdfAtt}, want: []string{"FX-ATTACHMENT-09"}},
 	}
 	for _, c := range cases {

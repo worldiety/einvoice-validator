@@ -131,7 +131,7 @@ func TestTypstFacturX(t *testing.T) {
 		t.Errorf("metadata %+v", res.Metadata)
 	}
 	inv := res.Invoice
-	if inv == nil || inv.FileName != "factur-x.xml" || inv.MIME != "text/xml" || inv.AFRelationship != "Data" ||
+	if inv == nil || inv.FileName != "factur-x.xml" || inv.MIME != "text/xml" || inv.AFRelationship != "Alternative" ||
 		!bytes.Equal(inv.XML, readFile(t, "testdata/factur-x.xml")) {
 		t.Errorf("invoice %+v", inv)
 	}
@@ -186,7 +186,7 @@ type fxDoc struct {
 	xml                string
 	inAF, inNames      bool
 	xmp                string
-	part               string
+	part, conformance  string
 }
 
 func defaultFX() fxDoc {
@@ -213,6 +213,9 @@ func mustRead(name string) []byte {
 func (f fxDoc) bytes() []byte {
 	d := pdftest.NewDoc()
 	d.Part = f.part
+	if f.conformance != "" {
+		d.Conformance = f.conformance
+	}
 	ext := `<rdf:Description rdf:about="" xmlns:pdfaExtension="http://www.aiim.org/pdfa/ns/extension/" xmlns:pdfaSchema="http://www.aiim.org/pdfa/ns/schema#" xmlns:pdfaProperty="http://www.aiim.org/pdfa/ns/property#"><pdfaExtension:schemas><rdf:Bag>` + fxSchema + `</rdf:Bag></pdfaExtension:schemas></rdf:Description>`
 	d.XMPProperties = ext + f.xmp
 	ef := d.AddStream("<</Type /EmbeddedFile "+f.efDict+">>", []byte(f.xml))
@@ -251,7 +254,7 @@ func TestAttachmentRules(t *testing.T) {
 		{"FX-ATTACHMENT-05", mod(func(d *fxDoc) { d.efDict = "/Subtype /text#2Fxml /Params <</ModDate (yesterday)>>" })},
 		{"FX-ATTACHMENT-06", mod(func(d *fxDoc) { d.efDict = "/Subtype /text#2Fxml /Filter /FlateDecode" })},
 		{"FX-ATTACHMENT-08", mod(func(d *fxDoc) { d.name = "Factur-X.xml" })},
-		{"FX-XMP-04", mod(func(d *fxDoc) { d.name = "xrechnung.xml" })},
+		{"FX-XMP-09", mod(func(d *fxDoc) { d.name = "xrechnung.xml" })},
 		{"FX-ATTACHMENT-09", mod(func(d *fxDoc) { d.inNames = false })},
 		{"FX-XML-01", mod(func(d *fxDoc) { d.xml = "<rsm:CrossIndustryInvoice" })},
 		{"FX-XML-02", mod(func(d *fxDoc) { d.xml = "<Invoice xmlns=\"urn:oasis:names:specification:ubl:schema:xsd:Invoice-2\"/>" })},
