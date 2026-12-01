@@ -111,7 +111,7 @@ usage error, unreadable file or internal error.
 | XML Schema validation | xmllint (libxml2 2.9.13) on 497 committed cases (corpus documents, synthetic e-invoices, mutations) and 2883 corpus documents during development | same verdict everywhere except 21 documented cases in which libxml2 departs from XML Schema 1.0 (`internal/xsd/testdata/disagreements.tsv`) |
 | Factur-X / ZUGFeRD rules | the official ZUGFeRD 2.5.2 example XMLs of all profiles and the test files of the Mustang validator | MINIMUM to EXTENDED examples valid; verdicts as Mustang's own tests expect (`MUSTANG_REPO=… go test -run TestMustangResources`) |
 | Recalculation of the totals | Mustang's own tests of its arithmetic check (`XMLValidatorTest`: wrong totals, rounding difference, line hierarchy, disabled check) | the same number of warnings as Mustang's tests expect in all 6 cases (`MUSTANG_REPO=… go test -run TestMustangArithmetics`); the 42 real-world wokoda invoices without warning, with Mustang's BR-DE-21 notice on the ZUGFeRD PDFs only |
-| PDF/A-3b | the veraPDF test corpus (PDF/A-2b and PDF/A-3b, 988 files designed to pass or fail one clause each) and PDF/A-3b files produced by typst | all 612 fail files flagged (584 under their own clause, 28 only under a related clause), none of the 376 pass files flagged; 106 of the 146 rules are exercised by the corpus, all 146 by synthetic per-rule cases (133 fully, 13 partially implemented, see `internal/pdfa/coverage.go`) |
+| PDF/A-3b | the veraPDF test corpus (PDF/A-2b and PDF/A-3b, 988 files designed to pass or fail one clause each) and PDF/A-3b files produced by typst | all 612 fail files flagged (582 under their own clause, 30 only under a related clause), none of the 376 pass files flagged; all 146 rules are checked, 106 of them are exercised by the corpus and all 146 by synthetic per-rule cases; 142 behave as veraPDF implements them, 4 have one documented gap each (see below and `internal/pdfa/coverage.go`) |
 
 ```sh
 go test ./...                                   # everything that needs no external data
@@ -193,8 +193,21 @@ Differences to the Java tools worth knowing:
   `urn:cen.eu:en16931:2017` is validated as the KoSIT validator does (CEN
   rules only); the XML of a PDF with the Factur-X rules, as Mustang does.
 - The French EXTENDED-CTC-FR profile and Order-X are not supported.
-- The PDF/A checks re-implement the veraPDF profile; their agreement with
-  veraPDF was measured on the veraPDF corpus, not by running veraPDF.
+- The PDF/A checks follow the veraPDF profile and port veraPDF's
+  implementation where the profile leaves room (its validation model, its
+  fork of the Adobe XMP toolkit, its font, CMap and signature parsers);
+  their agreement with veraPDF was measured on the veraPDF corpus, not by
+  running veraPDF. All 146 rules are checked. Four have a gap:
+  - 6.2.11.4.1-2, 6.2.11.5-1 and 6.2.11.8-1 (glyphs, widths, .notdef) are
+    not checked for text in Type 0 fonts with a predefined CJK CMap, whose
+    mapping data (74 Adobe CMap files) is not embedded; Identity-H and
+    Identity-V are.
+  - 6.6.2.1-4 (XMP well-formedness) does not decode packets in encodings
+    Java offers beyond UTF-8/16/32, US-ASCII and ISO-8859-1 (EBCDIC,
+    ISO-2022, UTF-7).
+- Only PDF/A-3b is checked. A file that claims PDF/A-3a or 3u is checked
+  against the 3b rules (veraPDF, and so Mustang, would apply the stricter
+  rules of the claimed level); PDF/A-4f is accepted but not checked.
 
 ## Licence
 

@@ -9,11 +9,12 @@
 //
 // [Rules] lists all 146 rules of the profile; [Rule.Coverage] tells for
 // each rule whether it is implemented, partially implemented (with a note
-// on what is not covered) or not implemented. The package does not claim
-// parity with veraPDF: the rules are re-implemented from the profile and
-// the PDF/A specification, and their agreement with veraPDF was measured
-// against the veraPDF test corpus (see TestVeraPDFCorpus), not against
-// veraPDF itself.
+// on what is not covered) or not implemented. The rules follow the profile
+// and, where it leaves room, port veraPDF's implementation (its validation
+// model, its fork of the Adobe XMP toolkit and its font, CMap and
+// signature parsers). Their agreement with veraPDF was measured against
+// the veraPDF test corpus (see TestVeraPDFCorpus), not against veraPDF
+// itself.
 //
 // Where veraPDF's semantics are not obvious from the profile, the checks
 // follow veraPDF's behaviour as documented in its corpus and sources,
