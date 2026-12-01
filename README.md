@@ -14,7 +14,7 @@ XPath 2.0 / XSLT 2.0 engine, XML Schema validator and PDF reader.
 | XRechnung 3.0 (UBL Invoice, UBL CreditNote, CII), incl. Extension and CVD | the KoSIT validator configuration 2026-08-31 exactly as the KoSIT validator runs it: scenario selection by `match` expression, XML Schema (UBL 2.1, UN/CEFACT CII D16B), CEN EN 16931 Schematron 1.3.16 and XRechnung Schematron 2.6.0, `customLevel` overrides, acceptance |
 | EN 16931 CII and UBL (`urn:cen.eu:en16931:2017`) | the KoSIT scenarios "EN16931 (CII / UBL Invoice / UBL CreditNote)" |
 | Factur-X / ZUGFeRD CII XML (MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED) | the XML Schema and the Schematron of the profile (Factur-X 1.09.2 / ZUGFeRD 2.5, as shipped by Mustang 2.26.0); for BASIC and EN 16931 also the CEN EN 16931 Schematron and, as information, the XRechnung Schematron, as Mustang does |
-| ZUGFeRD / Factur-X PDF | PDF/A-3b conformance (the 146 rules of the veraPDF PDF/A-3b profile, numbered as veraPDF numbers them), the embedded invoice (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), its file specification, MIME type and `/AFRelationship`, the Factur-X XMP metadata and its PDF/A extension schema, the consistency of XMP profile and invoice profile, and the embedded XML with the rules of its profile (as Mustang does; an embedded XRechnung with the KoSIT XRechnung scenario) |
+| ZUGFeRD / Factur-X PDF | PDF/A-3b conformance (the 146 rules of the veraPDF PDF/A-3b profile, numbered as veraPDF numbers them; PDF/A-4f is accepted but not checked), the embedded invoice (`factur-x.xml`, `zugferd-invoice.xml`, `xrechnung.xml`), its file specification, MIME type and `/AFRelationship`, the Factur-X XMP metadata and its PDF/A extension schema, the business rules for hybrid documents of the Factur-X specification (BR-HYBRID-02 to 15, BR-HYBRID-DE-01/02, BR-HYBRID-FR-01), supporting documents next to the invoice (PDF/A rules 6.8 and the file types of the specification), and the embedded XML with the rules of its profile (as Mustang does; an embedded XRechnung with the KoSIT XRechnung scenario) |
 | every XML invoice with lines (CII and UBL) | Mustang's recalculation of the totals: each line from quantity, net price, basis quantity and its allowances and charges, the document level allowances and charges, the VAT per category and rate, prepaid and rounding amounts, compared with the stated amount due; and the totals of GROUP lines of sub invoice lines. Differences are warnings, as in Mustang |
 
 ## Usage
@@ -54,6 +54,7 @@ einvoice-validate invoice.xml rechnung.pdf
 einvoice-validate -format json -min-severity warning invoice.xml
 einvoice-validate -extract factur-x.xml rechnung.pdf   # write the embedded XML
 einvoice-validate -skip-calculation invoice.xml          # KoSIT findings only
+einvoice-validate -german-pdfa-warnings rechnung.pdf     # BR-FX-DE-03, see below
 einvoice-validate -versions
 ```
 
@@ -160,6 +161,25 @@ Differences to the Java tools worth knowing:
 - Only the current rule releases are embedded: XRechnung 3.0 (older
   XRechnung versions and ZUGFeRD 1.0 are reported as unsupported) and
   Factur-X 1.09.2 / ZUGFeRD 2.5.
+- The PDF container follows the business rules for hybrid documents of the
+  Factur-X specification 1.07.2 (annex 3.d; the 1.09.2 specification is
+  only available on request), which Mustang mostly does not check:
+  an invoice between German parties must not use MINIMUM or BASIC WL unless
+  it is an accounting aid with type code 751 (BR-HYBRID-DE-01/02, an error);
+  the `/AFRelationship` of the invoice should follow the table of the
+  specification, `Data` for MINIMUM and BASIC WL, `Alternative` for
+  XRECHNUNG and for a seller in Germany (BR-HYBRID-11, a warning; Mustang
+  writes exactly these values, some official ZUGFeRD 2.5.2 examples use
+  `Data` instead); a DocumentFileName that differs from the attachment name
+  is a warning (BR-HYBRID-14); two invoice files with different contents
+  are an error. Supporting documents are allowed; one of a file type the
+  specification does not list (PDF, TXT, GIF, TIFF, JPG, CSV, XML, JSON,
+  XLSX, ODS; PNG is accepted, the specification names it as an example) is
+  reported as information.
+- Rule BR-FX-DE-03 makes PDF/A violations of an invoice between German
+  parties mere warnings, because the embedded XML is the invoice.
+  `Options.GermanPDFAWarnings` (`-german-pdfa-warnings`) applies it; by
+  default PDF/A violations are errors, as veraPDF and Mustang report them.
 - PDF/A errors make a PDF invalid (Mustang reports them but may still sum up
   a file as valid).
 - The recalculation and the XRechnung notices follow Mustang, so they are
