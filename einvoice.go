@@ -91,6 +91,13 @@ type Options struct {
 	// SkipCalculation disables the recalculation of the totals (Mustang's
 	// arithmetic check).
 	SkipCalculation bool
+	// GermanPDFAWarnings applies rule BR-FX-DE-03 of the Factur-X
+	// specification: for a PDF whose seller and buyer are both in Germany,
+	// the embedded XML is the invoice, so violations of PDF/A (including a
+	// missing Factur-X extension schema, BR-HYBRID-03) are reported as
+	// warnings instead of errors. By default they are errors, as veraPDF
+	// and Mustang report them.
+	GermanPDFAWarnings bool
 	// MaxDepth limits the element nesting of XML documents; 0 means 1000.
 	MaxDepth int
 	// Now fixes fn:current-dateTime() for the rules; zero means the time of

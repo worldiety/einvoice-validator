@@ -43,6 +43,15 @@ func (v *Validator) ValidatePDF(ctx context.Context, data []byte) (*Report, erro
 		PDFAPart:         md.PDFAPart,
 		PDFAConformance:  md.PDFAConformance,
 	}
+	if v.opts.GermanPDFAWarnings && res.Invoice.Domestic("DE") {
+		for i, f := range res.Findings {
+			if f.Severity == report.Error && (f.Source == report.SourcePDFA || f.RuleID == "FX-PDF-01" || f.RuleID == "FX-XMP-07") {
+				f.Severity = report.Warning
+				f.Message += " (only a warning for an invoice between German parties, BR-FX-DE-03)"
+				res.Findings[i] = f
+			}
+		}
+	}
 	r.Findings = append(r.Findings, res.Findings...)
 	inv := res.Invoice
 	if inv == nil || len(inv.XML) == 0 {

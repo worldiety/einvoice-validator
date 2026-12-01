@@ -134,3 +134,36 @@ func TestMustangResources(t *testing.T) {
 		})
 	}
 }
+
+// TestGermanPDFAWarnings checks BR-FX-DE-03: between German parties a
+// PDF/A violation is only a warning when the option is set.
+func TestGermanPDFAWarnings(t *testing.T) {
+	data := append(read(t, facturXPDF), "trailing garbage after the end of the file\n"...)
+	for _, lenient := range []bool{false, true} {
+		r, err := einvoice.New(einvoice.Options{GermanPDFAWarnings: lenient}).ValidatePDF(t.Context(), data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pdfa []einvoice.Finding
+		for _, f := range r.Findings {
+			if f.Source == einvoice.SourcePDFA {
+				pdfa = append(pdfa, f)
+			}
+		}
+		if len(pdfa) == 0 {
+			t.Fatalf("no PDF/A finding:\n%s", r)
+		}
+		want := einvoice.Error
+		if lenient {
+			want = einvoice.Warning
+		}
+		for _, f := range pdfa {
+			if f.Severity > want {
+				t.Errorf("lenient %v: %s", lenient, f)
+			}
+		}
+		if r.Valid() != lenient {
+			t.Errorf("lenient %v: valid %v:\n%s", lenient, r.Valid(), r)
+		}
+	}
+}
