@@ -194,6 +194,18 @@ func stripDoctype(data []byte) ([]byte, []attDefault, string) {
 			}
 		case c == '"' || c == '\'':
 			quote = c
+		case bytes.HasPrefix(data[i:], []byte("<!--")):
+			e := bytes.Index(data[i+4:], []byte("-->"))
+			if e < 0 {
+				return data, nil, "unterminated comment in the document type declaration"
+			}
+			i += 4 + e + 2
+		case bytes.HasPrefix(data[i:], []byte("<?")):
+			e := bytes.Index(data[i+2:], []byte("?>"))
+			if e < 0 {
+				return data, nil, "unterminated processing instruction in the document type declaration"
+			}
+			i += 2 + e + 1
 		case c == '[':
 			depth++
 		case c == ']':
@@ -1536,9 +1548,12 @@ func (l *loader) modelGroupParticle(se *schemaElem, top bool) *particle {
 			if p.kind == termAll && (c.max > 1 || c.max == unbounded) {
 				l.fail(k, "an element in xs:all must have maxOccurs 0 or 1")
 			}
-		case "sequence", "choice", "group":
+		case "sequence", "choice", "group", "all":
 			if p.kind == termAll {
 				l.fail(k, "xs:%s in xs:all", k.n.LocalName())
+			}
+			if k.n.LocalName() == "all" {
+				l.fail(k, "xs:all must be the whole content model")
 			}
 			c = l.modelGroupParticle(k, false)
 		case "any":
@@ -1627,10 +1642,10 @@ func (l *loader) resolveElement(e *elementDecl) {
 	e.state = resolving
 	se := e.decl
 	if e.global {
-		l.checkAttrs(se, "name", "type", "default", "fixed", "nillable", "abstract", "block", "final", "id")
 		if _, ok := se.attr("substitutionGroup"); ok {
 			l.unsupported(se, "substitution groups are not supported")
 		}
+		l.checkAttrs(se, "name", "type", "default", "fixed", "nillable", "abstract", "block", "final", "id")
 		e.abstract = l.boolAttr(se, "abstract")
 	} else {
 		l.checkAttrs(se, "name", "type", "default", "fixed", "nillable", "block", "form", "minOccurs", "maxOccurs", "id")
