@@ -109,9 +109,9 @@ func sync(url, sum, dest string, mapping func(string) string) error {
 	if err != nil {
 		return err
 	}
-	// keep the licence files, replace everything else
+	// keep the licence and notice files, replace everything else
 	keep := map[string][]byte{}
-	for _, l := range []string{"LICENSE", "LICENSE-EUPL-1.2.txt"} {
+	for _, l := range []string{"LICENSE", "LICENSE-EUPL-1.2.txt", "NOTICE"} {
 		if b, err := os.ReadFile(filepath.Join(dest, l)); err == nil {
 			keep[l] = b
 		}

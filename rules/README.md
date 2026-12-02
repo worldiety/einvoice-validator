@@ -27,12 +27,14 @@ of `resources/ubl/2.1/xsd/maindoc/` and `resources/xrechnung/3.0.2/xsl/`.
 | Source | `org.mustangproject:validator:2.26.0`, <https://repo1.maven.org/maven2/org/mustangproject/validator/2.26.0/validator-2.26.0.jar> |
 | SHA-256 of the jar | `5eb01741d59ed942812bc338ca0b2a4803c9a61469976e53264054611a49a250` |
 | Contents | `xslt/ZF_250/`: the compiled Schematron of the five Factur-X profiles (MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED) with their code lists; `schema/ZF_250/`: the XML schemas of the profiles |
-| Licence | Apache License 2.0 (`facturx/LICENSE`, the licence of the Mustang project) |
+| Licence | Apache License 2.0 (`facturx/LICENSE`, the licence of the Mustang project) with the attribution notices of `facturx/NOTICE`; the jar contains neither file, both are unchanged from the Mustang repository at tag `core-2.26.0` (<https://github.com/ZUGFeRD/mustangproject/tree/core-2.26.0>) |
 
 ## Updating
 
 `internal/cmd/rulesync` downloads a release, checks its SHA-256 and writes
-exactly the subset described above (the licence files are kept):
+exactly the subset described above (the licence and notice files are kept;
+on an update of the Mustang jar, take `LICENSE` and `NOTICE` from the
+matching tag of the Mustang repository):
 
 ```sh
 go run ./internal/cmd/rulesync \
