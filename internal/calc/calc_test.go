@@ -261,6 +261,21 @@ func FuzzCheck(f *testing.F) {
 		if err != nil {
 			return
 		}
-		Check(doc)
+		recalculate(doc) // unguarded, so that a panic fails
 	})
+}
+
+func TestGuard(t *testing.T) {
+	want := []report.Finding{finding(RulePayable, "x", nil)}
+	if got := guard(func() []report.Finding { return want }); len(got) != 1 || got[0] != want[0] {
+		t.Errorf("without panic: %v", got)
+	}
+	got := guard(func() []report.Finding {
+		var p *dec
+		return []report.Finding{finding(RulePayable, p.String(), nil)}
+	})
+	if len(got) != 1 || got[0].RuleID != RuleInternal || got[0].Severity != report.Warning ||
+		got[0].Source != report.SourceCalculation || !strings.Contains(got[0].Message, "nil pointer dereference") {
+		t.Errorf("with panic: %v", got)
+	}
 }

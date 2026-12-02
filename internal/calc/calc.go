@@ -42,6 +42,7 @@ package calc
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -55,6 +56,8 @@ const (
 	RulePayable = "CALC-PAYABLE"
 	// RuleGroup: a GROUP line total differs from the sum of its children.
 	RuleGroup = "CALC-GROUP"
+	// RuleInternal: the recalculation was aborted by an internal error.
+	RuleInternal = "CALC-INTERNAL"
 )
 
 // errSkip aborts the check where Mustang's importer would throw an
@@ -399,8 +402,24 @@ func (c *calculator) duePayable() (dec, error) {
 }
 
 // Check recalculates the invoice in doc (a CII CrossIndustryInvoice or a
-// UBL Invoice or CreditNote) and reports differences as warnings.
+// UBL Invoice or CreditNote) and reports differences as warnings. A panic
+// caused by unexpected input is reported as a warning with the rule ID
+// [RuleInternal], so that it does not stop the validation.
 func Check(doc *dom.Node) []report.Finding {
+	return guard(func() []report.Finding { return recalculate(doc) })
+}
+
+// guard returns the findings of f or, if f panics, a finding for the panic.
+func guard(f func() []report.Finding) (res []report.Finding) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = []report.Finding{finding(RuleInternal, fmt.Sprintf("The recalculation was aborted by an internal error: %v", r), nil)}
+		}
+	}()
+	return f()
+}
+
+func recalculate(doc *dom.Node) []report.Finding {
 	inv, err := importInvoice(doc)
 	if err != nil || len(inv.items) == 0 {
 		// Mustang recalculates only invoices with lines

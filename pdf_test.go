@@ -131,6 +131,7 @@ func TestMustangResources(t *testing.T) {
 			if r.Valid() != want {
 				t.Errorf("valid = %v, want %v:\n%s", r.Valid(), want, r)
 			}
+			noInternalErrors(t, r)
 		})
 	}
 }

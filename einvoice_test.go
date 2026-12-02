@@ -43,10 +43,22 @@ func TestXRechnungTestSuite(t *testing.T) {
 			if !r.Valid() {
 				t.Errorf("rejected:\n%s", r)
 			}
+			noInternalErrors(t, r)
 			if !strings.Contains(r.RuleSet, "XRechnung") {
 				t.Errorf("rule set %q", r.RuleSet)
 			}
 		})
+	}
+}
+
+// noInternalErrors fails t for the findings of panics that a check
+// caught (rule IDs ending in -INTERNAL).
+func noInternalErrors(t *testing.T, r *einvoice.Report) {
+	t.Helper()
+	for _, f := range r.Findings {
+		if strings.HasSuffix(f.RuleID, "-INTERNAL") {
+			t.Errorf("internal error: %v", f)
+		}
 	}
 }
 
@@ -89,6 +101,7 @@ func TestMutations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			noInternalErrors(t, r)
 			if r.Valid() != c.valid {
 				t.Errorf("valid = %v, want %v:\n%s", r.Valid(), c.valid, r)
 			}
