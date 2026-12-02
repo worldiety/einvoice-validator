@@ -52,6 +52,8 @@ type Stylesheet struct {
 	named     map[string]*template
 	modes     map[string]*mode
 	functions map[string]*function
+	// pruneKeys numbers the target keys of the prunable modes.
+	pruneKeys map[string]int
 
 	docs sync.Map // uri -> *docEntry
 }
@@ -100,6 +102,7 @@ type mode struct {
 	rules   []*rule
 	byLocal map[string][]int // indexes into rules
 	generic []int
+	prune   *pruning // nil if the mode is not prunable
 }
 
 type function struct {
@@ -277,6 +280,7 @@ func (l *loader) load(root *dom.Node) error {
 			}
 		}
 	}
+	l.s.analyzePruning()
 	return nil
 }
 

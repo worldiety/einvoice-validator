@@ -67,6 +67,8 @@ type executor struct {
 	// the current template rule and mode, for xsl:next-match and #current
 	rule *rule
 	mode *mode
+	// subtrees describes the trees for pruning (see prune.go).
+	subtrees map[*dom.Tree]*subtreeIndex
 }
 
 func (x *executor) global(key string) (xpath.Sequence, error) {
@@ -230,6 +232,9 @@ func (x *executor) applyTemplates(c *xpath.Context, items xpath.Sequence, m *mod
 		n, ok := it.(*dom.Node)
 		if !ok {
 			return &xpath.Error{Code: "XTTE0520", Msg: "xsl:apply-templates selects an atomic value"}
+		}
+		if m.prune != nil && x.skip(m.prune, n) {
+			continue
 		}
 		r, err := x.findRule(c, m, n, -1, nil)
 		if err != nil {
