@@ -2,6 +2,7 @@ package xpath
 
 import (
 	"math/big"
+	"slices"
 	"time"
 
 	"github.com/worldiety/einvoice-validator/internal/dom"
@@ -20,6 +21,34 @@ type Dynamic struct {
 	Document func(uri, base string) (*dom.Node, error)
 	// Extra carries host specific state (e.g. the XSLT executor).
 	Extra any
+
+	paths map[sharedKey]Sequence
+}
+
+type sharedKey struct {
+	p    *pathExpr
+	root *dom.Node
+}
+
+// sharedPath returns the value of an absolute path that depends on the
+// document only, evaluating it at the first use. Schematron rules test
+// such paths (like //ram:ApplicableTradeTax) once per context node, which
+// would otherwise make validation quadratic in the number of invoice lines.
+func (d *Dynamic) sharedPath(p *pathExpr, root *dom.Node, eval func() (Sequence, error)) (Sequence, error) {
+	k := sharedKey{p, root}
+	if v, ok := d.paths[k]; ok {
+		return v, nil
+	}
+	v, err := eval()
+	if err != nil {
+		return nil, err
+	}
+	v = slices.Clip(v)
+	if d.paths == nil {
+		d.paths = map[sharedKey]Sequence{}
+	}
+	d.paths[k] = v
+	return v, nil
 }
 
 // Context is the focus and variable bindings of an evaluation.
@@ -625,9 +654,10 @@ func (x *castExpr) eval(c *Context) (Sequence, error) {
 }
 
 type funcCall struct {
-	name string
-	fn   *Function
-	args []expr
+	name      string
+	ns, local string // the resolved name
+	fn        *Function
+	args      []expr
 }
 
 func (f *funcCall) eval(c *Context) (Sequence, error) {
@@ -784,6 +814,9 @@ type pathExpr struct {
 	abs   int         // 1 for a path starting with "/"
 	head  *filterStep // evaluated once in the outer focus
 	steps []step
+	// shared marks an absolute path whose value depends on the document
+	// only; it is evaluated once per document and transformation.
+	shared bool
 }
 
 func (p *pathExpr) eval(c *Context) (Sequence, error) {
@@ -804,6 +837,9 @@ func (p *pathExpr) eval(c *Context) (Sequence, error) {
 		cur = single(root)
 		if len(p.steps) == 0 {
 			return cur, nil
+		}
+		if p.shared {
+			return c.Dyn.sharedPath(p, root, func() (Sequence, error) { return p.rest(c, cur, 0) })
 		}
 	case p.head != nil:
 		v, err := p.head.eval(c)
@@ -889,11 +925,7 @@ func applyStep(c *Context, cur Sequence, s step) (Sequence, error) {
 
 // optimize rewrites descendant-or-self::node()/child::x into descendant::x
 // where no positional predicate is involved.
-func optimize(e expr) expr {
-	p, ok := e.(*pathExpr)
-	if !ok {
-		return e
-	}
+func optimize(p *pathExpr) *pathExpr {
 	var steps []step
 	for i := 0; i < len(p.steps); i++ {
 		s := p.steps[i]

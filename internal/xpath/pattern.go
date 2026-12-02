@@ -160,6 +160,10 @@ type patternStep struct {
 	axis  axis // axChild or axAttribute
 	test  *nodeTest
 	preds []expr
+	// alone tells that the predicates use neither the context position
+	// nor the size, so that they can be evaluated for the node alone
+	// instead of for all its siblings that pass the node test.
+	alone bool
 	// descendant: the previous step may be any ancestor ("//")
 	descendant bool
 }
@@ -227,8 +231,9 @@ func (pp *pathPattern) matchFrom(c *Context, n *dom.Node, i int) (bool, error) {
 	}
 	parent := n.Parent()
 	if len(s.preds) > 0 {
-		if parent == nil {
-			// a parentless node: evaluate the predicates as a singleton
+		if parent == nil || s.alone {
+			// a parentless node or predicates that do not depend on the
+			// position: evaluate the predicates as a singleton
 			ok, err := evalPatternPreds(c, []*dom.Node{n}, n, s.preds)
 			if err != nil || !ok {
 				return false, err
@@ -429,6 +434,12 @@ func (p *parser) parsePatternStep() (patternStep, error) {
 			return patternStep{}, err
 		}
 		s.preds = append(s.preds, pred)
+	}
+	s.alone = true
+	for _, pred := range s.preds {
+		if !positionFree(pred) || mayBeNumeric(pred) {
+			s.alone = false
+		}
 	}
 	return s, nil
 }

@@ -39,7 +39,10 @@ fmt.Println(report.RuleSet) // e.g. "EN16931 XRechnung (CII)" or "Factur-X 1.09.
 
 A `Validator` (`einvoice.New(einvoice.Options{...})`) is safe for concurrent
 use. The rule sets are compiled lazily on first use and shared; a typical
-invoice validates in a few milliseconds.
+invoice validates in a few milliseconds. The time grows linearly with the
+number of invoice lines: on an Apple M-series laptop, an XRechnung CII
+invoice with 3,500 lines takes about one second, a ZUGFeRD PDF with 3,500
+lines about four seconds.
 
 A report is valid when no finding has severity `Error`. Findings carry their
 source (`xml`, `schema`, `schematron`, `calculation`, `pdf`, `pdfa`,

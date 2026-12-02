@@ -645,7 +645,9 @@ func (p *parser) parsePath() (expr, error) {
 		}
 		path.steps = append(path.steps, s)
 	}
-	return optimize(path), nil
+	path = optimize(path)
+	path.shared = path.abs == 1 && contextFree(path, nil)
+	return path, nil
 }
 
 func descendantOrSelfStep() *axisStep {
@@ -955,7 +957,7 @@ func (p *parser) parseFunctionCall() (expr, error) {
 	if fn == nil {
 		return nil, errorf("XPST0017", "unknown function %s#%d in %q", name, len(args), p.src)
 	}
-	return &funcCall{name: name, fn: fn, args: args}, nil
+	return &funcCall{name: name, ns: ns, local: local, fn: fn, args: args}, nil
 }
 
 // SequenceType is a parsed sequence type.
