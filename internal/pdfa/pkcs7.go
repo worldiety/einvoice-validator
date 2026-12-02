@@ -1,3 +1,15 @@
+// SPDX-License-Identifier: MPL-2.0
+//
+// This file is a Go port of parts of veraPDF Library core and veraPDF
+// Validation (https://verapdf.org), Copyright (c) 2015-2026 veraPDF
+// Consortium. veraPDF is licensed under the GPLv3+ or the MPLv2+; this port
+// is licensed under the Mozilla Public License 2.0. Go port Copyright (c)
+// 2026 worldiety GmbH.
+//
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this file,
+// You can obtain one at https://mozilla.org/MPL/2.0/.
+
 package pdfa
 
 import (

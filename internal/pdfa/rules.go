@@ -1,3 +1,10 @@
+// The rule IDs, objects and descriptions in this file are taken unchanged
+// from the veraPDF validation profile PDF_A/PDFA-3B.xml
+// (https://github.com/veraPDF/veraPDF-validation-profiles),
+// Copyright (c) 2015 veraPDF Consortium, licensed under the Creative
+// Commons Attribution 4.0 International licence
+// (https://creativecommons.org/licenses/by/4.0/).
+
 package pdfa
 
 // Rule is a rule of the veraPDF PDF/A-3b validation profile (PDF_A/PDFA-3B.xml

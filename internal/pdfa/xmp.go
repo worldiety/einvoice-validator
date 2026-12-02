@@ -1,3 +1,14 @@
+// SPDX-License-Identifier: BSD-3-Clause
+//
+// This file is a Go port of parts of veraPDF's fork of the Adobe XMP Toolkit
+// for Java (the xmp-core module of veraPDF Library, https://verapdf.org).
+// Copyright 2006 Adobe Systems Incorporated; Copyright (c) 2015-2026 veraPDF
+// Consortium; Go port Copyright (c) 2026 worldiety GmbH. All rights
+// reserved.
+//
+// Use of this source code is governed by the BSD 3-Clause licence in
+// LICENSES/BSD-3-Clause.txt.
+
 package pdfa
 
 import (
