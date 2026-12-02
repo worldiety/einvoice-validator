@@ -342,12 +342,16 @@ func (c *calculator) vatAmounts() ([]*vatAmount, error) {
 			if ac.category != nil {
 				category = *ac.category
 			}
-			basis := *ac.amount
+			var basis dec
 			if round {
+				// an allowance or charge without amount has its amount
+				// from the percentage (getRoundedTotalAmount)
 				var err error
 				if basis, err = c.rounded(ac); err != nil {
 					return err
 				}
+			} else {
+				basis = *ac.amount // logistics charges are imported with amount only
 			}
 			if sign < 0 {
 				basis = basis.neg()

@@ -66,9 +66,16 @@ func cii(lines []ciiLine, docAC []string, summation string) string {
 	}
 	sb.WriteString("<ram:ApplicableHeaderTradeSettlement>")
 	for _, ac := range docAC {
+		// charge:amount:rate[:percent]; an empty amount is left out
 		parts := strings.Split(ac, ":")
-		sb.WriteString("<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>" + parts[0] + "</udt:Indicator></ram:ChargeIndicator><ram:ActualAmount>" + parts[1] +
-			"</ram:ActualAmount><ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>" + parts[2] +
+		sb.WriteString("<ram:SpecifiedTradeAllowanceCharge><ram:ChargeIndicator><udt:Indicator>" + parts[0] + "</udt:Indicator></ram:ChargeIndicator>")
+		if len(parts) > 3 {
+			sb.WriteString("<ram:CalculationPercent>" + parts[3] + "</ram:CalculationPercent>")
+		}
+		if parts[1] != "" {
+			sb.WriteString("<ram:ActualAmount>" + parts[1] + "</ram:ActualAmount>")
+		}
+		sb.WriteString("<ram:CategoryTradeTax><ram:TypeCode>VAT</ram:TypeCode><ram:CategoryCode>S</ram:CategoryCode><ram:RateApplicablePercent>" + parts[2] +
 			"</ram:RateApplicablePercent></ram:CategoryTradeTax></ram:SpecifiedTradeAllowanceCharge>")
 	}
 	sb.WriteString("<ram:SpecifiedTradeSettlementHeaderMonetarySummation>" + summation + "</ram:SpecifiedTradeSettlementHeaderMonetarySummation></ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>")
@@ -215,8 +222,39 @@ func TestCheckUBL(t *testing.T) {
 	}
 }
 
+// TestDocumentAllowanceWithoutAmount checks document level allowances and
+// charges without ActualAmount (BT-92, BT-99): Mustang takes the amount
+// from the percentage of the line total, or skips the check without one.
+// Such an allowance once made the check panic.
+func TestDocumentAllowanceWithoutAmount(t *testing.T) {
+	lines := []ciiLine{{id: "1", qty: "1", net: "100.00", rate: "19"}}
+	for _, c := range []struct {
+		name string
+		ac   []string
+		due  string
+		want string
+	}{
+		// 100.00 - 10 % = 90.00; 19 %: 17.10
+		{"allowance with percentage", []string{"false::19:10"}, "107.10", ""},
+		{"wrong total with percentage", []string{"false::19:10"}, "119.00", "Payable total in XML is 119.00, but calculated total is 107.10"},
+		// 100.00 + 2.5 % = 102.50; 19 %: 19.475 -> 19.48
+		{"charge with percentage", []string{"true::19:2.5"}, "121.98", ""},
+		{"allowance without amount and percentage", []string{"false::19"}, "1.00", ""},
+		{"charge without amount and percentage", []string{"true::19"}, "1.00", ""},
+	} {
+		fs := check(t, cii(lines, c.ac, due(c.due)))
+		switch {
+		case c.want == "" && len(fs) > 0:
+			t.Errorf("%s: %v", c.name, fs)
+		case c.want != "" && (len(fs) != 1 || !strings.HasPrefix(fs[0].Message, c.want)):
+			t.Errorf("%s: %v, want %q", c.name, fs, c.want)
+		}
+	}
+}
+
 func FuzzCheck(f *testing.F) {
 	f.Add(cii([]ciiLine{{id: "1", qty: "3", net: "10.00", rate: "19", gross: "false:1", lineAC: []string{"true:1"}}}, []string{"false:1:7"}, due("1")))
+	f.Add(cii([]ciiLine{{id: "1", qty: "1", net: "100.00", rate: "19"}}, []string{"false::19:10", "true::7"}, due("1")))
 	f.Add(ubl(ublLine("1", "1", "1", "0", "19", ""), "", "<cbc:PayableAmount>1</cbc:PayableAmount>"))
 	f.Fuzz(func(t *testing.T, xml string) {
 		doc, err := dom.Parse([]byte(xml), dom.ParseOptions{})
