@@ -211,6 +211,29 @@ Differences to the Java tools worth knowing:
 
 ## Licence
 
-The Go code is licensed under the BSD 2-Clause licence (`LICENSE`). The
-vendored rule artefacts and test data keep their own licences, see
+The Go code is licensed under the BSD 2-Clause licence (`LICENSE`), except
+for the files that port code or data of other projects. Each of them names
+its origin and licence in its header (`SPDX-License-Identifier`); the
+licence texts are in [`LICENSES/`](LICENSES):
+
+| Files | Ported from | Licence |
+|---|---|---|
+| `internal/pdfa/`: `cff.go`, `cmap.go`, `fonts.go`, `glyphs.go`, `graphics.go`, `metadata.go`, `pkcs7.go`, `signatures.go`, `truetype.go`, `type1.go`, `vpfont.go`, `xmpschema.go`, `verapdftables.go` | veraPDF Parser, Library core and Validation, © veraPDF Consortium (dual-licensed GPLv3+ / MPLv2+) | MPL-2.0 |
+| `internal/pdfa/`: `xmp.go`, `xmpxml.go`, the date parser in `xmpschema.go` | veraPDF's fork of the Adobe XMP Toolkit for Java, © Adobe Systems Incorporated, © veraPDF Consortium | BSD-3-Clause |
+| `internal/pdfa/verapdftables.go`: the Adobe Glyph List | © Adobe | BSD-3-Clause (terms in the file) |
+| `internal/pdfa/rules.go`: rule IDs, objects and descriptions | veraPDF validation profile PDF/A-3B, © veraPDF Consortium | CC BY 4.0 |
+| `internal/calc/`: `calc.go`, `import.go` | Mustang (`LineCalculator`, `TransactionCalculator`, `ZUGFeRDInvoiceImporter`), Mustangproject, © 2014 Jochen Staerk | Apache-2.0 |
+
+The MPL-2.0 is a copyleft on file level: modified versions of these files
+must stay available under the MPL-2.0. It does not extend to other files and
+does not restrict using the module, in proprietary software too. Whoever
+distributes a binary that contains them must tell the recipients where the
+source of these files is available (MPL-2.0, section 3.2), for example with
+a link to this repository, and must pass on the notices of the BSD and
+Apache licences; running the validator as a service is no distribution.
+veraPDF's PKCS#7 reader, which `pkcs7.go` ports, is derived from the JDK's
+`sun.security.pkcs.PKCS7`; for it the port relies on veraPDF's licence
+statement.
+
+The vendored rule artefacts and test data keep their own licences, see
 [rules/README.md](rules/README.md) and the README files below `testdata/`.
