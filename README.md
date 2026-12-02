@@ -41,8 +41,8 @@ A `Validator` (`einvoice.New(einvoice.Options{...})`) is safe for concurrent
 use. The rule sets are compiled lazily on first use and shared; a typical
 invoice validates in a few milliseconds. The time grows linearly with the
 number of invoice lines: on an Apple M-series laptop, an XRechnung CII
-invoice with 3,500 lines takes about one second, a ZUGFeRD PDF with 3,500
-lines about four seconds.
+invoice with 10,000 lines takes about 1.7 seconds, a ZUGFeRD / Factur-X
+PDF (EN 16931) with 10,000 lines about 2.5 seconds.
 
 A report is valid when no finding has severity `Error`. Findings carry their
 source (`xml`, `schema`, `schematron`, `calculation`, `pdf`, `pdfa`,
