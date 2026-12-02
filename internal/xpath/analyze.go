@@ -13,7 +13,7 @@ func contextFree(e expr, bound map[string]bool) bool {
 	case *literal, contextItem, *contextItem:
 		return true
 	case *varRef:
-		return bound[e.key]
+		return bound[e.key] || bound[anyVariable]
 	case *funcCall:
 		if e.ns != FnNamespace || e.local == "current" {
 			return false
@@ -63,6 +63,36 @@ func bindingsContextFree(bs []forBinding, body expr, bound map[string]bool) bool
 		inner[b.key] = true
 	}
 	return contextFree(body, inner)
+}
+
+// patternFree reports whether a predicate of a pattern depends on its
+// focus only: variables in patterns are global and constant during a
+// transformation, but current() is the node being matched and stylesheet
+// functions are not analyzed.
+func patternFree(e expr) bool {
+	return contextFree(e, map[string]bool{anyVariable: true})
+}
+
+// anyVariable in the bound variables of contextFree binds all variables.
+const anyVariable = "*"
+
+// fixedDocument reports whether f is document() or doc() with literal
+// arguments, whose result is the same in every evaluation of a
+// transformation.
+func fixedDocument(f *filterStep) bool {
+	if f == nil || !allContextFree(f.preds, nil) {
+		return false
+	}
+	call, ok := f.primary.(*funcCall)
+	if !ok || call.ns != FnNamespace || (call.local != "document" && call.local != "doc") {
+		return false
+	}
+	for _, a := range call.args {
+		if _, ok := a.(*literal); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // positionFree reports whether e, evaluated in some focus, does not use

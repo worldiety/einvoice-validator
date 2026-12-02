@@ -166,6 +166,10 @@ type patternStep struct {
 	alone bool
 	// descendant: the previous step may be any ancestor ("//")
 	descendant bool
+	// cacheable tells that the predicates depend on the node, its siblings
+	// and variables only (no current(), no stylesheet functions), so that
+	// their result for an ancestor of the matched node can be kept.
+	cacheable bool
 }
 
 type pathPattern struct {
@@ -213,8 +217,13 @@ func (pp *pathPattern) matches(c *Context, n *dom.Node) (bool, error) {
 	return pp.matchFrom(c, n, len(pp.steps)-1)
 }
 
+type patternPredKey struct {
+	step *patternStep
+	node *dom.Node
+}
+
 func (pp *pathPattern) matchFrom(c *Context, n *dom.Node, i int) (bool, error) {
-	s := pp.steps[i]
+	s := &pp.steps[i]
 	principal := dom.ElementNode
 	if s.axis == axAttribute {
 		principal = dom.AttributeNode
@@ -231,19 +240,36 @@ func (pp *pathPattern) matchFrom(c *Context, n *dom.Node, i int) (bool, error) {
 	}
 	parent := n.Parent()
 	if len(s.preds) > 0 {
-		if parent == nil || s.alone {
-			// a parentless node or predicates that do not depend on the
-			// position: evaluate the predicates as a singleton
-			ok, err := evalPatternPreds(c, []*dom.Node{n}, n, s.preds)
-			if err != nil || !ok {
+		// Patterns like a[b]/c/d test the predicates of an ancestor step
+		// for every matched node; for a with many children, evaluating
+		// them each time would make matching quadratic.
+		// (without local variables, which xsl:number and grouping patterns
+		// may use, variable references are global and constant)
+		cache := s.cacheable && i < len(pp.steps)-1 && c.vars == nil
+		key := patternPredKey{s, n}
+		ok, hit := c.Dyn.patternPreds[key]
+		if !cache || !hit {
+			var err error
+			if parent == nil || s.alone {
+				// a parentless node or predicates that do not depend on the
+				// position: evaluate the predicates as a singleton
+				ok, err = evalPatternPreds(c, []*dom.Node{n}, n, s.preds)
+			} else {
+				cands := axisNodes(parent, s.axis, s.test, nil)
+				ok, err = evalPatternPreds(c, cands, n, s.preds)
+			}
+			if err != nil {
 				return false, err
 			}
-		} else {
-			cands := axisNodes(parent, s.axis, s.test, nil)
-			ok, err := evalPatternPreds(c, cands, n, s.preds)
-			if err != nil || !ok {
-				return false, err
+			if cache {
+				if c.Dyn.patternPreds == nil {
+					c.Dyn.patternPreds = map[patternPredKey]bool{}
+				}
+				c.Dyn.patternPreds[key] = ok
 			}
+		}
+		if !ok {
+			return false, nil
 		}
 	}
 	if i == 0 {
@@ -436,9 +462,13 @@ func (p *parser) parsePatternStep() (patternStep, error) {
 		s.preds = append(s.preds, pred)
 	}
 	s.alone = true
+	s.cacheable = true
 	for _, pred := range s.preds {
 		if !positionFree(pred) || mayBeNumeric(pred) {
 			s.alone = false
+		}
+		if !patternFree(pred) {
+			s.cacheable = false
 		}
 	}
 	return s, nil

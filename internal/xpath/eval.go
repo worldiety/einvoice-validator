@@ -22,7 +22,11 @@ type Dynamic struct {
 	// Extra carries host specific state (e.g. the XSLT executor).
 	Extra any
 
-	paths map[sharedKey]Sequence
+	paths     map[sharedKey]Sequence
+	indexes   map[indexKey]*keyIndex
+	indexSeen map[indexKey]bool
+	// patternPreds keeps the results of cacheable pattern predicates.
+	patternPreds map[patternPredKey]bool
 }
 
 type sharedKey struct {
@@ -681,6 +685,8 @@ type axisStep struct {
 	axis  axis
 	test  *nodeTest
 	preds []expr
+	// key is set if the first predicate is a key predicate (see keyPred).
+	key *keyPred
 }
 
 // eval evaluates the step for the context node of c.
@@ -710,8 +716,21 @@ func slices_reverse(n []*dom.Node) {
 
 // apply returns the nodes of the step from n, in axis order.
 func (s *axisStep) apply(c *Context, n *dom.Node, buf []*dom.Node) ([]*dom.Node, error) {
-	nodes := axisNodes(n, s.axis, s.test, buf)
-	for _, p := range s.preds {
+	preds := s.preds
+	var nodes []*dom.Node
+	if s.key != nil {
+		res, ok, err := s.key.filter(c, s, n, buf)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			nodes, preds = res, preds[1:]
+		}
+	}
+	if len(preds) == len(s.preds) {
+		nodes = axisNodes(n, s.axis, s.test, buf)
+	}
+	for _, p := range preds {
 		var err error
 		nodes, err = filterNodes(c, nodes, p)
 		if err != nil {
@@ -817,6 +836,13 @@ type pathExpr struct {
 	// shared marks an absolute path whose value depends on the document
 	// only; it is evaluated once per document and transformation.
 	shared bool
+	// sharedSteps is the number of leading steps of an absolute path, or
+	// of a path whose head loads a fixed document (document('codes.xml')),
+	// whose value depends on the document only; the path up to them is
+	// evaluated once per document and transformation.
+	sharedSteps int
+	// sharedHead marks a head that loads a fixed document.
+	sharedHead bool
 }
 
 func (p *pathExpr) eval(c *Context) (Sequence, error) {
@@ -838,9 +864,25 @@ func (p *pathExpr) eval(c *Context) (Sequence, error) {
 		if len(p.steps) == 0 {
 			return cur, nil
 		}
-		if p.shared {
-			return c.Dyn.sharedPath(p, root, func() (Sequence, error) { return p.rest(c, cur, 0) })
+		if p.sharedSteps > 0 {
+			v, err := c.Dyn.sharedPath(p, root, func() (Sequence, error) { return p.applySteps(c, cur, 0, p.sharedSteps) })
+			if err != nil {
+				return nil, err
+			}
+			return p.rest(c, v, p.sharedSteps)
 		}
+	case p.sharedHead:
+		v, err := c.Dyn.sharedPath(p, nil, func() (Sequence, error) {
+			v, err := p.head.eval(c)
+			if err != nil {
+				return nil, err
+			}
+			return p.applySteps(c, v, 0, p.sharedSteps)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return p.rest(c, v, p.sharedSteps)
 	case p.head != nil:
 		v, err := p.head.eval(c)
 		if err != nil {
@@ -863,7 +905,12 @@ func (p *pathExpr) eval(c *Context) (Sequence, error) {
 }
 
 func (p *pathExpr) rest(c *Context, cur Sequence, from int) (Sequence, error) {
-	for _, s := range p.steps[from:] {
+	return p.applySteps(c, cur, from, len(p.steps))
+}
+
+// applySteps applies the steps from index from up to index to.
+func (p *pathExpr) applySteps(c *Context, cur Sequence, from, to int) (Sequence, error) {
+	for _, s := range p.steps[from:to] {
 		var err error
 		cur, err = applyStep(c, cur, s)
 		if err != nil {
@@ -923,15 +970,17 @@ func applyStep(c *Context, cur Sequence, s step) (Sequence, error) {
 	return res, nil
 }
 
-// optimize rewrites descendant-or-self::node()/child::x into descendant::x
-// where no positional predicate is involved.
+// optimize rewrites descendant-or-self::node()/child::x[p] into
+// descendant::x[p] where no positional predicate is involved.
 func optimize(p *pathExpr) *pathExpr {
 	var steps []step
 	for i := 0; i < len(p.steps); i++ {
 		s := p.steps[i]
 		if as, ok := s.(*axisStep); ok && as.axis == axDescendantOrSelf && as.test.kind == testAnyNode && len(as.preds) == 0 && i+1 < len(p.steps) {
-			if next, ok := p.steps[i+1].(*axisStep); ok && next.axis == axChild && len(next.preds) == 0 {
-				steps = append(steps, &axisStep{axis: axDescendant, test: next.test})
+			if next, ok := p.steps[i+1].(*axisStep); ok && next.axis == axChild && !positional(next.preds) {
+				d := &axisStep{axis: axDescendant, test: next.test, preds: next.preds}
+				d.key = newKeyPred(d)
+				steps = append(steps, d)
 				i++
 				continue
 			}
@@ -940,4 +989,15 @@ func optimize(p *pathExpr) *pathExpr {
 	}
 	p.steps = steps
 	return p
+}
+
+// positional reports whether a predicate may depend on the context
+// position or size, or select by position.
+func positional(preds []expr) bool {
+	for _, p := range preds {
+		if !positionFree(p) || mayBeNumeric(p) {
+			return true
+		}
+	}
+	return false
 }

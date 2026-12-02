@@ -1,12 +1,18 @@
 package xpath
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/worldiety/einvoice-validator/internal/dom"
 )
 
 type axis int
+
+// minIndexedSubtree is the number of nodes of a subtree from which a
+// descendant step with a name test uses the element index of the tree
+// instead of walking the subtree.
+const minIndexedSubtree = 256
 
 const (
 	axChild axis = iota
@@ -122,6 +128,18 @@ func axisNodes(n *dom.Node, a axis, t *nodeTest, out []*dom.Node) []*dom.Node {
 	case axDescendant, axDescendantOrSelf:
 		if a == axDescendantOrSelf {
 			add(n)
+		}
+		if t.kind == testName && !t.anyLocal && principal == dom.ElementNode {
+			// large subtrees: take the elements with the name from the
+			// tree's index (paths like //ram:ApplicableTradeTax)
+			if lo, hi := n.Order(), n.SubtreeEnd(); hi-lo > minIndexedSubtree {
+				named := n.Tree().ElementsByLocalName(t.local)
+				i, _ := slices.BinarySearchFunc(named, lo+1, func(e *dom.Node, o int) int { return cmp.Compare(e.Order(), o) })
+				for ; i < len(named) && named[i].Order() <= hi; i++ {
+					add(named[i])
+				}
+				return out
+			}
 		}
 		var walk func(*dom.Node)
 		walk = func(p *dom.Node) {

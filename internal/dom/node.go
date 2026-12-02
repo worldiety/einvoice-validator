@@ -10,6 +10,7 @@ package dom
 import (
 	"iter"
 	"strings"
+	"sync"
 	"sync/atomic"
 )
 
@@ -67,6 +68,9 @@ type Tree struct {
 	id      uint64
 	root    *Node
 	baseURI string
+
+	byNameOnce sync.Once
+	byName     map[string][]*Node
 }
 
 var treeIDs atomic.Uint64
@@ -81,6 +85,40 @@ func (t *Tree) Root() *Node { return t.root }
 
 // BaseURI returns the base URI the tree was created with, if any.
 func (t *Tree) BaseURI() string { return t.baseURI }
+
+// ElementsByLocalName returns the elements of the completed tree with the
+// given local name in document order. The index is built at the first
+// call; the result must not be modified.
+func (t *Tree) ElementsByLocalName(local string) []*Node {
+	t.byNameOnce.Do(func() {
+		t.byName = map[string][]*Node{}
+		var walk func(*Node)
+		walk = func(n *Node) {
+			if n.kind == ElementNode {
+				t.byName[n.local] = append(t.byName[n.local], n)
+			}
+			for _, c := range n.children {
+				walk(c)
+			}
+		}
+		walk(t.root)
+	})
+	return t.byName[local]
+}
+
+// SubtreeEnd returns the order of the last node (in document order) of the
+// subtree rooted at n, which is n itself, its attributes and its
+// descendants with their attributes.
+func (n *Node) SubtreeEnd() int {
+	last := n
+	for len(last.children) > 0 {
+		last = last.children[len(last.children)-1]
+	}
+	if len(last.attrs) > 0 {
+		return last.attrs[len(last.attrs)-1].order
+	}
+	return last.order
+}
 
 // Node is a node of a [Tree].
 type Node struct {

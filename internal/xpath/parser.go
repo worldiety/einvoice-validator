@@ -647,6 +647,15 @@ func (p *parser) parsePath() (expr, error) {
 	}
 	path = optimize(path)
 	path.shared = path.abs == 1 && contextFree(path, nil)
+	if path.abs == 1 || fixedDocument(path.head) {
+		for _, s := range path.steps {
+			if !contextFree(s, nil) {
+				break
+			}
+			path.sharedSteps++
+		}
+		path.sharedHead = path.head != nil
+	}
 	return path, nil
 }
 
@@ -735,6 +744,7 @@ func (p *parser) withPreds(s *axisStep) (step, error) {
 		}
 		s.preds = append(s.preds, pred)
 	}
+	s.key = newKeyPred(s)
 	return s, nil
 }
 
